@@ -204,7 +204,6 @@ class DashboardActivity : AppCompatActivity() {
 
         navCard.addView(makeNavButton("COCONUT DAY BOOK", "#1B5E20", CoconutDayBookActivity::class.java))
         navCard.addView(makeNavButton("CUSTOMER MASTER", "#1565C0", CustomerMasterActivity::class.java))
-        navCard.addView(makeNavButton("CUSTOMER CREATION", "#00838F", CustomerCreationActivity::class.java))
         navCard.addView(makeNavButton("CUSTOMER OUTSTANDING", "#2E7D32", CustomerOutstandingActivity::class.java))
         navCard.addView(makeNavButton("EXPENSES & INCOME", "#C62828", ExpenseIncomeActivity::class.java))
         navCard.addView(makeNavButton("SALES ENTRY", "#4527A0", SalesActivity::class.java))
