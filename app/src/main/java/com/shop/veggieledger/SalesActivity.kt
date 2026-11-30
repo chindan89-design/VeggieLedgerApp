@@ -110,7 +110,6 @@ class SalesActivity : AppCompatActivity() {
         return 0.0
     }
 
-    // Returns Total KGs (never Net KGs alone) for stock display
     private fun resolveBatchTotalKgs(doc: DocumentSnapshot): Double {
         val directTotal = safeNum(
             doc,
@@ -327,12 +326,25 @@ class SalesActivity : AppCompatActivity() {
             batchList.clear()
             val labels = ArrayList<String>()
             for (doc in snap.documents) {
+                val totalKgs = resolveBatchTotalKgs(doc)
+                if (totalKgs <= 0.0) continue
+
                 val itemName = (doc.getString("itemName") ?: doc.getString("name") ?: "COCONUT").trim()
                     .ifEmpty { "COCONUT" }
-                val totalKgs = resolveBatchTotalKgs(doc)
                 val netKgs = safeNum(doc, "netKgs", "netKg", "availableKgs", "balanceKgs", "qtyKgs")
                 val rate = safeNum(doc, "rate", "purchaseRate", "price")
-                val label = "$itemName (${doc.id}) - Total: ${fmtKgs(totalKgs)} KGs"
+                val batchTag = (
+                    doc.getString("batchNo")
+                        ?: doc.getString("lotNo")
+                        ?: doc.getString("supplierName")
+                        ?: doc.getString("date")
+                        ?: ""
+                    ).trim()
+                val label = if (batchTag.isNotEmpty()) {
+                    "$itemName ($batchTag) - Total: ${fmtKgs(totalKgs)} KGs"
+                } else {
+                    "$itemName - Total: ${fmtKgs(totalKgs)} KGs"
+                }
                 batchList.add(BatchEntry(doc.id, label, itemName, totalKgs, netKgs, rate))
                 labels.add(label)
             }
@@ -343,6 +355,8 @@ class SalesActivity : AppCompatActivity() {
             )
             if (batchList.isNotEmpty()) {
                 updateSelectedBatchTotalKgs(0)
+            } else {
+                tvStockTotalKgs.text = "Total Stock KGs: 0 KGs (No Stock Available)"
             }
         }
     }
@@ -412,6 +426,20 @@ class SalesActivity : AppCompatActivity() {
         )
 
         db.collection("sales").add(saleMap).addOnSuccessListener {
+            if (selectedBatch != null) {
+                val newTotal = (selectedBatch.totalKgs - qtyKgs).coerceAtLeast(0.0)
+                val newNet = (selectedBatch.netKgs - qtyKgs).coerceAtLeast(0.0)
+                db.collection("stock_batches").document(selectedBatch.id).update(
+                    mapOf(
+                        "totalKgs" to newTotal,
+                        "kgs" to newTotal,
+                        "netKgs" to newNet
+                    )
+                ).addOnCompleteListener {
+                    loadStockBatches()
+                }
+            }
+
             Toast.makeText(this, "Sale saved for $customer", Toast.LENGTH_SHORT).show()
             etQtyKgs.setText("")
             etRate.setText("")
