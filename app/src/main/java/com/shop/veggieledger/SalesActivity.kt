@@ -222,7 +222,6 @@ class SalesActivity : AppCompatActivity() {
         }
         mainCard.addView(tvHeader)
 
-        // Top action row (+ NEW BILL / CLEAR BILL)
         val topBtnRow = makeTwoColRow()
         val btnNewBill = Button(this).apply {
             text = "+ NEW BILL"
@@ -253,7 +252,6 @@ class SalesActivity : AppCompatActivity() {
         topBtnRow.addView(btnClearItems)
         mainCard.addView(topBtnRow)
 
-        // Row 1: 1. Sale Date | 2. Select Item
         val row1 = makeTwoColRow()
         val col1Left = makeColBox(false)
         col1Left.addView(makeFieldLabel("1. Sale Date *"))
@@ -278,7 +276,6 @@ class SalesActivity : AppCompatActivity() {
         row1.addView(col1Right)
         mainCard.addView(row1)
 
-        // Row 2: 3. Customer (Typeahead pop-up) | 4. Payment Mode
         val row2 = makeTwoColRow()
         val col2Left = makeColBox(false)
         col2Left.addView(makeFieldLabel("3. Customer Name *"))
@@ -325,7 +322,6 @@ class SalesActivity : AppCompatActivity() {
         row2.addView(col2Right)
         mainCard.addView(row2)
 
-        // Cash Person Name Box (shown only when Payment Mode == CASH; saved ONLY in cashPersonName)
         llCashPersonBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -343,7 +339,6 @@ class SalesActivity : AppCompatActivity() {
         llCashPersonBox.addView(etCashPerson)
         mainCard.addView(llCashPersonBox)
 
-        // Row 3: Bill No | Stock Batch
         val row3 = makeTwoColRow()
         val col3Left = makeColBox(false)
         col3Left.addView(makeFieldLabel("Bill No"))
@@ -382,7 +377,6 @@ class SalesActivity : AppCompatActivity() {
         }
         mainCard.addView(tvTotalStockKgs)
 
-        // Item Entry Box
         val itemBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#F1F5F9"))
@@ -395,7 +389,9 @@ class SalesActivity : AppCompatActivity() {
             layoutParams = lp
         }
 
-        val bagRow = makeTwoColRow().apply { topMargin = 0 }
+        val bagRow = makeTwoColRow().apply {
+            (layoutParams as? LinearLayout.LayoutParams)?.topMargin = 0
+        }
         val bagLeft = makeColBox(false)
         bagLeft.addView(makeFieldLabel("No. of Bags"))
         etBags = makeBoxEdit("0", InputType.TYPE_CLASS_NUMBER).apply { setText("0") }
@@ -440,7 +436,6 @@ class SalesActivity : AppCompatActivity() {
         itemBox.addView(btnAddItem)
         mainCard.addView(itemBox)
 
-        // Added Items Grid
         val tvGridTitle = TextView(this).apply {
             text = "ADDED ITEMS GRID"
             textSize = 12.5f
@@ -688,7 +683,6 @@ class SalesActivity : AppCompatActivity() {
             return
         }
 
-        // If user entered Sale Kgs & Rate directly without clicking "+ ADD ITEM", include it automatically
         if (cartItems.isEmpty()) {
             val kgs = etSaleKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
             val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
@@ -703,7 +697,6 @@ class SalesActivity : AppCompatActivity() {
         }
 
         val paymentMode = spPaymentMode.selectedItem?.toString() ?: "Credit"
-        // Cash person name is stored ONLY in cashPersonName; NEVER mixed into customerName/name
         val cashPerson = if (paymentMode.equals("CASH", ignoreCase = true)) {
             etCashPerson.text.toString().trim()
         } else {
