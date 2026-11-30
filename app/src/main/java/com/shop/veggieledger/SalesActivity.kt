@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -30,18 +31,21 @@ class SalesActivity : AppCompatActivity() {
 
     private val db = FirebaseFirestore.getInstance()
 
-    private lateinit var etDate: EditText
+    private lateinit var etSaleDate: EditText
+    private lateinit var spItem: Spinner
+    private lateinit var actvCustomer: AutoCompleteTextView
+    private lateinit var spPaymentMode: Spinner
+    private lateinit var llCashPersonBox: LinearLayout
+    private lateinit var etCashPerson: EditText
     private lateinit var etBillNo: EditText
-    private lateinit var spCustomer: Spinner
-    private lateinit var spBatch: Spinner
-    private lateinit var tvStockTotalKgs: TextView
-    private lateinit var etQtyKgs: EditText
-    private lateinit var etRate: EditText
-    private lateinit var tvAmount: TextView
-    private lateinit var etCash: EditText
-    private lateinit var etGpay: EditText
-    private lateinit var etCredit: EditText
-    private lateinit var btnSave: Button
+    private lateinit var spStockBatch: Spinner
+    private lateinit var tvTotalStockKgs: TextView
+    private lateinit var etBags: EditText
+    private lateinit var etBagCharge: EditText
+    private lateinit var etSaleKgs: EditText
+    private lateinit var etRatePerKg: EditText
+    private lateinit var llGridRows: LinearLayout
+    private lateinit var tvGrandTotal: TextView
 
     data class BatchEntry(
         val id: String,
@@ -52,8 +56,22 @@ class SalesActivity : AppCompatActivity() {
         val defaultRate: Double
     )
 
+    data class SaleLineItem(
+        val itemName: String,
+        val batchId: String,
+        val bags: Int,
+        val bagCharge: Double,
+        val kgs: Double,
+        val rate: Double,
+        val amount: Double
+    )
+
     private val customerNames = ArrayList<String>()
     private val batchList = ArrayList<BatchEntry>()
+    private val cartItems = ArrayList<SaleLineItem>()
+    private val itemOptions = listOf("COCONUT", "Onion", "Potato", "Tomato")
+    private val paymentModes = listOf("Credit", "CASH", "Gpay / UPI")
+
     private var selectedDateStr: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,15 +82,15 @@ class SalesActivity : AppCompatActivity() {
         val cal = Calendar.getInstance()
         val sdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
         selectedDateStr = sdf.format(cal.time)
-        etDate.setText(selectedDateStr)
+        etSaleDate.setText(selectedDateStr)
 
-        etDate.setOnClickListener {
+        etSaleDate.setOnClickListener {
             DatePickerDialog(
                 this,
                 { _, y, m, d ->
                     cal.set(y, m, d)
                     selectedDateStr = sdf.format(cal.time)
-                    etDate.setText(selectedDateStr)
+                    etSaleDate.setText(selectedDateStr)
                 },
                 cal.get(Calendar.YEAR),
                 cal.get(Calendar.MONTH),
@@ -83,6 +101,7 @@ class SalesActivity : AppCompatActivity() {
         loadCustomers()
         loadStockBatches()
         generateNextBillNo()
+        refreshGrid()
     }
 
     private fun fmt(v: Double): String {
@@ -130,177 +149,379 @@ class SalesActivity : AppCompatActivity() {
         return netKgs + tareOrBagKgs
     }
 
-    private fun makeLabel(text: String): TextView {
+    private fun makeFieldLabel(text: String): TextView {
         return TextView(this).apply {
             this.text = text
-            textSize = 12.5f
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1B5E20"))
+            setTextColor(Color.parseColor("#1E293B"))
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, 10, 0, 4)
+            lp.setMargins(0, 0, 0, 4)
             layoutParams = lp
         }
     }
 
-    private fun makeEdit(hintText: String, inputFlags: Int): EditText {
+    private fun makeBoxEdit(hintText: String, inputFlags: Int): EditText {
         return EditText(this).apply {
             hint = hintText
             inputType = inputFlags
-            textSize = 14f
+            textSize = 13.5f
             setTextColor(Color.BLACK)
-            setBackgroundResource(android.R.drawable.edit_text)
+            setBackgroundColor(Color.WHITE)
+            setPadding(12, 10, 12, 10)
+        }
+    }
+
+    private fun makeTwoColRow(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = 2f
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 10, 0, 0)
+            layoutParams = lp
+        }
+    }
+
+    private fun makeColBox(isRight: Boolean): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (isRight) setMargins(6, 0, 0, 0) else setMargins(0, 0, 6, 0)
+            }
         }
     }
 
     private fun buildUi() {
         val scroll = ScrollView(this)
         scroll.setBackgroundColor(Color.parseColor("#ECEFF1"))
-        scroll.setPadding(16, 16, 16, 20)
+        scroll.setPadding(14, 14, 14, 24)
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         scroll.addView(root)
 
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundColor(Color.WHITE)
-        card.setPadding(18, 18, 18, 18)
-        root.addView(card)
+        val mainCard = LinearLayout(this)
+        mainCard.orientation = LinearLayout.VERTICAL
+        mainCard.setBackgroundColor(Color.WHITE)
+        mainCard.setPadding(16, 16, 16, 18)
+        root.addView(mainCard)
 
-        val title = TextView(this).apply {
-            text = "SALES ENTRY"
-            textSize = 18f
+        val tvHeader = TextView(this).apply {
+            text = "SALES BILL ENTRY FORM"
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1B5E20"))
+            setTextColor(Color.parseColor("#0D47A1"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 10)
+            setPadding(0, 0, 0, 12)
         }
-        card.addView(title)
+        mainCard.addView(tvHeader)
 
-        card.addView(makeLabel("Date"))
-        etDate = makeEdit("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT).apply {
+        // Top action row (+ NEW BILL / CLEAR BILL)
+        val topBtnRow = makeTwoColRow()
+        val btnNewBill = Button(this).apply {
+            text = "+ NEW BILL"
+            setBackgroundColor(Color.parseColor("#1565C0"))
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, 6, 0)
+            }
+            setOnClickListener { resetFormForNewBill() }
+        }
+        val btnClearItems = Button(this).apply {
+            text = "CLEAR ITEMS"
+            setBackgroundColor(Color.parseColor("#607D8B"))
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(6, 0, 0, 0)
+            }
+            setOnClickListener {
+                cartItems.clear()
+                refreshGrid()
+            }
+        }
+        topBtnRow.addView(btnNewBill)
+        topBtnRow.addView(btnClearItems)
+        mainCard.addView(topBtnRow)
+
+        // Row 1: 1. Sale Date | 2. Select Item
+        val row1 = makeTwoColRow()
+        val col1Left = makeColBox(false)
+        col1Left.addView(makeFieldLabel("1. Sale Date *"))
+        etSaleDate = makeBoxEdit("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT).apply {
             isFocusable = false
             isClickable = true
         }
-        card.addView(etDate)
+        col1Left.addView(etSaleDate)
 
-        card.addView(makeLabel("Bill No"))
-        etBillNo = makeEdit("SAL-229", InputType.TYPE_CLASS_TEXT)
-        card.addView(etBillNo)
-
-        card.addView(makeLabel("Customer"))
-        spCustomer = Spinner(this).apply {
-            setBackgroundResource(android.R.drawable.edit_text)
+        val col1Right = makeColBox(true)
+        col1Right.addView(makeFieldLabel("2. Select Item *"))
+        spItem = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@SalesActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                itemOptions
+            )
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
         }
-        card.addView(spCustomer)
+        col1Right.addView(spItem)
+        row1.addView(col1Left)
+        row1.addView(col1Right)
+        mainCard.addView(row1)
 
-        card.addView(makeLabel("Stock Batch"))
-        spBatch = Spinner(this).apply {
-            setBackgroundResource(android.R.drawable.edit_text)
+        // Row 2: 3. Customer (Typeahead pop-up) | 4. Payment Mode
+        val row2 = makeTwoColRow()
+        val col2Left = makeColBox(false)
+        col2Left.addView(makeFieldLabel("3. Customer Name *"))
+        actvCustomer = AutoCompleteTextView(this).apply {
+            hint = "Type customer..."
+            threshold = 1
+            textSize = 13.5f
+            setTextColor(Color.BLACK)
+            setBackgroundColor(Color.WHITE)
+            setPadding(12, 10, 12, 10)
+            setOnClickListener { showDropDown() }
+            setOnItemClickListener { parent, _, position, _ ->
+                val picked = parent.getItemAtPosition(position)?.toString() ?: ""
+                setText(picked)
+                setSelection(picked.length)
+            }
         }
-        card.addView(spBatch)
+        col2Left.addView(actvCustomer)
 
-        tvStockTotalKgs = TextView(this).apply {
-            text = "Total Stock KGs: 0"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D47A1"))
-            setBackgroundColor(Color.parseColor("#E3F2FD"))
+        val col2Right = makeColBox(true)
+        col2Right.addView(makeFieldLabel("4. Payment Mode *"))
+        spPaymentMode = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@SalesActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                paymentModes
+            )
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val mode = paymentModes[position]
+                    if (mode.equals("CASH", ignoreCase = true)) {
+                        llCashPersonBox.visibility = View.VISIBLE
+                    } else {
+                        llCashPersonBox.visibility = View.GONE
+                        etCashPerson.setText("")
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        col2Right.addView(spPaymentMode)
+        row2.addView(col2Left)
+        row2.addView(col2Right)
+        mainCard.addView(row2)
+
+        // Cash Person Name Box (shown only when Payment Mode == CASH; saved ONLY in cashPersonName)
+        llCashPersonBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#FFF8E1"))
             setPadding(12, 10, 12, 10)
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, 8, 0, 4)
+            lp.setMargins(0, 8, 0, 0)
             layoutParams = lp
         }
-        card.addView(tvStockTotalKgs)
+        llCashPersonBox.addView(makeFieldLabel("Cash Person Name (Saved separately, not in Customer Name)"))
+        etCashPerson = makeBoxEdit("Enter cash person name", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        llCashPersonBox.addView(etCashPerson)
+        mainCard.addView(llCashPersonBox)
 
-        card.addView(makeLabel("Quantity (KGs)"))
-        etQtyKgs = makeEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        card.addView(etQtyKgs)
+        // Row 3: Bill No | Stock Batch
+        val row3 = makeTwoColRow()
+        val col3Left = makeColBox(false)
+        col3Left.addView(makeFieldLabel("Bill No"))
+        etBillNo = makeBoxEdit("SAL-229", InputType.TYPE_CLASS_TEXT)
+        col3Left.addView(etBillNo)
 
-        card.addView(makeLabel("Rate (Rs. / KG)"))
-        etRate = makeEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        card.addView(etRate)
-
-        tvAmount = TextView(this).apply {
-            text = "Amount: Rs. 0.00"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1B5E20"))
-            setPadding(4, 10, 4, 4)
-        }
-        card.addView(tvAmount)
-
-        card.addView(makeLabel("Cash (Rs.)"))
-        etCash = makeEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        card.addView(etCash)
-
-        card.addView(makeLabel("GPay / UPI (Rs.)"))
-        etGpay = makeEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        card.addView(etGpay)
-
-        card.addView(makeLabel("Credit (Rs.)"))
-        etCredit = makeEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        card.addView(etCredit)
-
-        val calcWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                recalculateAmount()
+        val col3Right = makeColBox(true)
+        col3Right.addView(makeFieldLabel("Stock Batch"))
+        spStockBatch = Spinner(this).apply {
+            setBackgroundColor(Color.parseColor("#F8FAFC"))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    updateBatchInfo(position)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            override fun afterTextChanged(s: Editable?) {}
         }
-        etQtyKgs.addTextChangedListener(calcWatcher)
-        etRate.addTextChangedListener(calcWatcher)
+        col3Right.addView(spStockBatch)
+        row3.addView(col3Left)
+        row3.addView(col3Right)
+        mainCard.addView(row3)
 
-        spBatch.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                updateSelectedBatchTotalKgs(position)
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-
-        btnSave = Button(this).apply {
-            text = "SAVE SALE"
-            setBackgroundColor(Color.parseColor("#1B5E20"))
-            setTextColor(Color.WHITE)
+        tvTotalStockKgs = TextView(this).apply {
+            text = "Total Stock KGs: 0"
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            textSize = 14f
+            setTextColor(Color.parseColor("#0D47A1"))
+            setBackgroundColor(Color.parseColor("#E3F2FD"))
+            setPadding(12, 8, 12, 8)
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, 16, 0, 0)
+            lp.setMargins(0, 8, 0, 0)
             layoutParams = lp
-            setOnClickListener { saveSale() }
         }
-        card.addView(btnSave)
+        mainCard.addView(tvTotalStockKgs)
+
+        // Item Entry Box
+        val itemBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#F1F5F9"))
+            setPadding(12, 12, 12, 12)
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 12, 0, 0)
+            layoutParams = lp
+        }
+
+        val bagRow = makeTwoColRow().apply { topMargin = 0 }
+        val bagLeft = makeColBox(false)
+        bagLeft.addView(makeFieldLabel("No. of Bags"))
+        etBags = makeBoxEdit("0", InputType.TYPE_CLASS_NUMBER).apply { setText("0") }
+        bagLeft.addView(etBags)
+
+        val bagRight = makeColBox(true)
+        bagRight.addView(makeFieldLabel("Bag Charge / Bag (Rs)"))
+        etBagCharge = makeBoxEdit("0", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        bagRight.addView(etBagCharge)
+        bagRow.addView(bagLeft)
+        bagRow.addView(bagRight)
+        itemBox.addView(bagRow)
+
+        val qtyRow = makeTwoColRow()
+        val qtyLeft = makeColBox(false)
+        qtyLeft.addView(makeFieldLabel("Sale Kgs *"))
+        etSaleKgs = makeBoxEdit("0.0 Kgs", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        qtyLeft.addView(etSaleKgs)
+
+        val qtyRight = makeColBox(true)
+        qtyRight.addView(makeFieldLabel("Rate / Kg (Rs) *"))
+        etRatePerKg = makeBoxEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        qtyRight.addView(etRatePerKg)
+        qtyRow.addView(qtyLeft)
+        qtyRow.addView(qtyRight)
+        itemBox.addView(qtyRow)
+
+        val btnAddItem = Button(this).apply {
+            text = "+ ADD ITEM TO SALES BILL"
+            setBackgroundColor(Color.parseColor("#1976D2"))
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            textSize = 12.5f
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 12, 0, 0)
+            layoutParams = lp
+            setOnClickListener { addItemToCart() }
+        }
+        itemBox.addView(btnAddItem)
+        mainCard.addView(itemBox)
+
+        // Added Items Grid
+        val tvGridTitle = TextView(this).apply {
+            text = "ADDED ITEMS GRID"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0D47A1"))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 14, 0, 6)
+            layoutParams = lp
+        }
+        mainCard.addView(tvGridTitle)
+
+        val gridHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#0D47A1"))
+            setPadding(8, 8, 8, 8)
+        }
+        for (colTitle in listOf("Item", "Kgs", "Rate", "Amount")) {
+            gridHeader.addView(TextView(this).apply {
+                text = colTitle
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        mainCard.addView(gridHeader)
+
+        llGridRows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FAFAFA"))
+            setPadding(8, 6, 8, 6)
+        }
+        mainCard.addView(llGridRows)
+
+        tvGrandTotal = TextView(this).apply {
+            text = "Grand Total: Rs. 0.00"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0D47A1"))
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 10, 0, 10)
+            layoutParams = lp
+        }
+        mainCard.addView(tvGrandTotal)
+
+        val btnSubmitSale = Button(this).apply {
+            text = "SUBMIT SALE"
+            setBackgroundColor(Color.parseColor("#0D47A1"))
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            textSize = 13.5f
+            setPadding(0, 14, 0, 14)
+            setOnClickListener { submitSale() }
+        }
+        mainCard.addView(btnSubmitSale)
+
+        etSaleKgs.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
         setContentView(scroll)
     }
 
-    private fun updateSelectedBatchTotalKgs(position: Int) {
+    private fun updateBatchInfo(position: Int) {
         if (position in batchList.indices) {
-            val batch = batchList[position]
-            tvStockTotalKgs.text = "Total Stock KGs: ${fmtKgs(batch.totalKgs)} KGs"
-            if (batch.defaultRate > 0.0 && etRate.text.toString().trim().isEmpty()) {
-                etRate.setText(fmt(batch.defaultRate))
+            val b = batchList[position]
+            tvTotalStockKgs.text = "Total Stock KGs: ${fmtKgs(b.totalKgs)} KGs"
+            if (b.defaultRate > 0.0 && etRatePerKg.text.toString().trim().isEmpty()) {
+                etRatePerKg.setText(fmt(b.defaultRate))
             }
         } else {
-            tvStockTotalKgs.text = "Total Stock KGs: 0 KGs"
+            tvTotalStockKgs.text = "Total Stock KGs: 0 KGs"
         }
-    }
-
-    private fun recalculateAmount() {
-        val qty = etQtyKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val rate = etRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val amount = qty * rate
-        tvAmount.text = "Amount: Rs. ${fmt(amount)}"
     }
 
     private fun loadCustomers() {
@@ -313,11 +534,12 @@ class SalesActivity : AppCompatActivity() {
                 }
             }
             customerNames.sortBy { it.lowercase(Locale.getDefault()) }
-            spCustomer.adapter = ArrayAdapter(
+            val adapter = ArrayAdapter(
                 this,
-                android.R.layout.simple_spinner_dropdown_item,
+                android.R.layout.simple_dropdown_item_1line,
                 customerNames
             )
+            actvCustomer.setAdapter(adapter)
         }
     }
 
@@ -348,15 +570,15 @@ class SalesActivity : AppCompatActivity() {
                 batchList.add(BatchEntry(doc.id, label, itemName, totalKgs, netKgs, rate))
                 labels.add(label)
             }
-            spBatch.adapter = ArrayAdapter(
+            spStockBatch.adapter = ArrayAdapter(
                 this,
                 android.R.layout.simple_spinner_dropdown_item,
                 labels
             )
             if (batchList.isNotEmpty()) {
-                updateSelectedBatchTotalKgs(0)
+                updateBatchInfo(0)
             } else {
-                tvStockTotalKgs.text = "Total Stock KGs: 0 KGs (No Stock Available)"
+                tvTotalStockKgs.text = "Total Stock KGs: 0 KGs (No Stock)"
             }
         }
     }
@@ -375,81 +597,188 @@ class SalesActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveSale() {
-        val customer = spCustomer.selectedItem?.toString()?.trim() ?: ""
-        if (customer.isEmpty()) {
-            Toast.makeText(this, "Please select a customer", Toast.LENGTH_SHORT).show()
+    private fun addItemToCart() {
+        val kgs = etSaleKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
+        if (kgs <= 0.0 || rate <= 0.0) {
+            Toast.makeText(this, "Enter valid Sale Kgs and Rate", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val qtyKgs = etQtyKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val rate = etRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-        if (qtyKgs <= 0.0 || rate <= 0.0) {
-            Toast.makeText(this, "Enter valid quantity and rate", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val selectedBatch = if (spBatch.selectedItemPosition in batchList.indices) {
-            batchList[spBatch.selectedItemPosition]
+        val bags = etBags.text.toString().trim().toIntOrNull() ?: 0
+        val bagCharge = etBagCharge.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val selectedBatch = if (spStockBatch.selectedItemPosition in batchList.indices) {
+            batchList[spStockBatch.selectedItemPosition]
         } else null
 
-        val amount = qtyKgs * rate
-        val cash = etCash.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val gpay = etGpay.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val credit = etCredit.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val itemName = selectedBatch?.itemName ?: (spItem.selectedItem?.toString() ?: "COCONUT")
+        val amount = (kgs * rate) + (bags * bagCharge)
 
-        val paymentMode = when {
-            credit > 0.0 && cash == 0.0 && gpay == 0.0 -> "credit"
-            gpay > 0.0 && cash == 0.0 -> "Gpay / UPI"
-            else -> "CASH"
+        cartItems.add(
+            SaleLineItem(
+                itemName = itemName,
+                batchId = selectedBatch?.id ?: "",
+                bags = bags,
+                bagCharge = bagCharge,
+                kgs = kgs,
+                rate = rate,
+                amount = amount
+            )
+        )
+
+        etSaleKgs.setText("")
+        etBags.setText("0")
+        refreshGrid()
+    }
+
+    private fun refreshGrid() {
+        llGridRows.removeAllViews()
+        var grandTotal = 0.0
+
+        if (cartItems.isEmpty()) {
+            llGridRows.addView(TextView(this).apply {
+                text = "No items added yet."
+                textSize = 12.5f
+                setTextColor(Color.GRAY)
+                setPadding(4, 6, 4, 6)
+            })
+        } else {
+            for (item in cartItems) {
+                grandTotal += item.amount
+                val r = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(4, 6, 4, 6)
+                }
+                r.addView(TextView(this).apply {
+                    text = item.itemName
+                    textSize = 12.5f
+                    setTextColor(Color.BLACK)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                r.addView(TextView(this).apply {
+                    text = fmtKgs(item.kgs)
+                    textSize = 12.5f
+                    setTextColor(Color.BLACK)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                r.addView(TextView(this).apply {
+                    text = fmt(item.rate)
+                    textSize = 12.5f
+                    setTextColor(Color.BLACK)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                r.addView(TextView(this).apply {
+                    text = fmt(item.amount)
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#1B5E20"))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                llGridRows.addView(r)
+            }
         }
 
-        val saleMap = hashMapOf<String, Any>(
+        tvGrandTotal.text = "Grand Total: Rs. ${fmt(grandTotal)}"
+    }
+
+    private fun submitSale() {
+        val customer = actvCustomer.text.toString().trim()
+        if (customer.isEmpty()) {
+            Toast.makeText(this, "Please type/select customer name", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // If user entered Sale Kgs & Rate directly without clicking "+ ADD ITEM", include it automatically
+        if (cartItems.isEmpty()) {
+            val kgs = etSaleKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+            val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
+            if (kgs > 0.0 && rate > 0.0) {
+                addItemToCart()
+            }
+        }
+
+        if (cartItems.isEmpty()) {
+            Toast.makeText(this, "Please add at least one item", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val paymentMode = spPaymentMode.selectedItem?.toString() ?: "Credit"
+        // Cash person name is stored ONLY in cashPersonName; NEVER mixed into customerName/name
+        val cashPerson = if (paymentMode.equals("CASH", ignoreCase = true)) {
+            etCashPerson.text.toString().trim()
+        } else {
+            ""
+        }
+
+        val totalKgs = cartItems.sumOf { it.kgs }
+        val totalBags = cartItems.sumOf { it.bags }
+        val totalBagCharges = cartItems.sumOf { it.bags * it.bagCharge }
+        val grandTotal = cartItems.sumOf { it.amount }
+        val avgRate = if (totalKgs > 0.0) (grandTotal - totalBagCharges) / totalKgs else 0.0
+
+        val cashAmt = if (paymentMode.equals("CASH", ignoreCase = true)) grandTotal else 0.0
+        val gpayAmt = if (paymentMode.contains("Gpay", ignoreCase = true)) grandTotal else 0.0
+        val creditAmt = if (paymentMode.equals("Credit", ignoreCase = true)) grandTotal else 0.0
+
+        val firstItem = cartItems.first()
+        val saleDoc = hashMapOf<String, Any>(
             "date" to selectedDateStr,
             "billNo" to etBillNo.text.toString().trim(),
             "customerName" to customer,
             "name" to customer,
-            "itemName" to (selectedBatch?.itemName ?: "COCONUT"),
-            "stockId" to (selectedBatch?.id ?: "sto-25-0"),
-            "bags" to 0,
-            "bagCharges" to 0.0,
-            "qtyKgs" to qtyKgs,
-            "netKgs" to qtyKgs,
-            "rate" to rate,
-            "amount" to amount,
-            "grandTotal" to amount,
-            "cash" to cash,
-            "gpay" to gpay,
-            "credit" to credit,
+            "cashPersonName" to cashPerson,
+            "personName" to cashPerson,
+            "itemName" to firstItem.itemName,
+            "stockId" to (firstItem.batchId.ifEmpty { "sto-25-0" }),
+            "bags" to totalBags,
+            "bagCharges" to totalBagCharges,
+            "qtyKgs" to totalKgs,
+            "netKgs" to totalKgs,
+            "rate" to avgRate,
+            "amount" to grandTotal,
+            "grandTotal" to grandTotal,
+            "cash" to cashAmt,
+            "gpay" to gpayAmt,
+            "credit" to creditAmt,
             "paymentMode" to paymentMode,
             "createdAt" to System.currentTimeMillis()
         )
 
-        db.collection("sales").add(saleMap).addOnSuccessListener {
-            if (selectedBatch != null) {
-                val newTotal = (selectedBatch.totalKgs - qtyKgs).coerceAtLeast(0.0)
-                val newNet = (selectedBatch.netKgs - qtyKgs).coerceAtLeast(0.0)
-                db.collection("stock_batches").document(selectedBatch.id).update(
-                    mapOf(
-                        "totalKgs" to newTotal,
-                        "kgs" to newTotal,
-                        "netKgs" to newNet
-                    )
-                ).addOnCompleteListener {
-                    loadStockBatches()
+        db.collection("sales").add(saleDoc).addOnSuccessListener {
+            for (line in cartItems) {
+                if (line.batchId.isNotEmpty()) {
+                    val matchedBatch = batchList.firstOrNull { it.id == line.batchId }
+                    if (matchedBatch != null) {
+                        val newTotal = (matchedBatch.totalKgs - line.kgs).coerceAtLeast(0.0)
+                        val newNet = (matchedBatch.netKgs - line.kgs).coerceAtLeast(0.0)
+                        db.collection("stock_batches").document(line.batchId).update(
+                            mapOf(
+                                "totalKgs" to newTotal,
+                                "kgs" to newTotal,
+                                "netKgs" to newNet
+                            )
+                        )
+                    }
                 }
             }
 
-            Toast.makeText(this, "Sale saved for $customer", Toast.LENGTH_SHORT).show()
-            etQtyKgs.setText("")
-            etRate.setText("")
-            etCash.setText("")
-            etGpay.setText("")
-            etCredit.setText("")
-            tvAmount.text = "Amount: Rs. 0.00"
-            generateNextBillNo()
+            Toast.makeText(this, "Sale submitted for $customer", Toast.LENGTH_SHORT).show()
+            resetFormForNewBill()
+            loadStockBatches()
         }.addOnFailureListener { e ->
             Toast.makeText(this, "Error saving sale: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun resetFormForNewBill() {
+        actvCustomer.setText("")
+        etCashPerson.setText("")
+        etSaleKgs.setText("")
+        etRatePerKg.setText("")
+        etBags.setText("0")
+        etBagCharge.setText("0")
+        cartItems.clear()
+        refreshGrid()
+        generateNextBillNo()
     }
 }
