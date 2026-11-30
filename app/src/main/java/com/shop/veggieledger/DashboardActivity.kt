@@ -183,7 +183,6 @@ class DashboardActivity : AppCompatActivity() {
         root.orientation = LinearLayout.VERTICAL
         scroll.addView(root)
 
-        // Top Summary Card
         val headerCard = LinearLayout(this)
         headerCard.orientation = LinearLayout.VERTICAL
         headerCard.setBackgroundColor(Color.WHITE)
@@ -260,9 +259,7 @@ class DashboardActivity : AppCompatActivity() {
         headerCard.addView(tvStatsSummary)
         root.addView(headerCard)
 
-        // ==========================================
         // 1. MASTERS
-        // ==========================================
         val mastersBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -274,9 +271,7 @@ class DashboardActivity : AppCompatActivity() {
         mastersBody.addView(makeMenuItemButton("ITEMS", ItemMasterActivity::class.java))
         root.addView(mastersBody)
 
-        // ==========================================
         // 2. ENTRIES
-        // ==========================================
         val entriesBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -290,9 +285,7 @@ class DashboardActivity : AppCompatActivity() {
         entriesBody.addView(makeMenuItemButton("INCOME AND EXPENSES", ExpenseIncomeActivity::class.java))
         root.addView(entriesBody)
 
-        // ==========================================
         // 3. REPORT
-        // ==========================================
         val reportBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
