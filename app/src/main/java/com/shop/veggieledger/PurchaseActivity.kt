@@ -110,7 +110,6 @@ class PurchaseActivity : AppCompatActivity() {
     private var editingItemIndex = -1
     private var isEditBillMode = false
 
-    // Palette matching screenshot
     private val headerBlue = Color.parseColor("#1D4ED8")
     private val headerDarkBlue = Color.parseColor("#1E3A8A")
     private val pageBg = Color.parseColor("#EFF6FF")
@@ -160,8 +159,7 @@ class PurchaseActivity : AppCompatActivity() {
     }
 
     private fun fmtKgs(v: Double): String {
-        return if (abs(v % 1.0) < 0.005) String.format(Locale.US, "%.2f", v)
-        else String.format(Locale.US, "%.2f", v)
+        return String.format(Locale.US, "%.2f", v)
     }
 
     private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
@@ -307,7 +305,6 @@ class PurchaseActivity : AppCompatActivity() {
             setBackgroundColor(pageBg)
         }
 
-        // 1. TOP ROYAL BLUE HEADER
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -375,7 +372,6 @@ class PurchaseActivity : AppCompatActivity() {
         scroll.addView(body)
         outerRoot.addView(scroll)
 
-        // 2. MODE TABS (+ New Bill | Edit Bill)
         val tabStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -417,15 +413,11 @@ class PurchaseActivity : AppCompatActivity() {
         tabStrip.addView(btnTabEditBill)
         body.addView(tabStrip)
 
-        // ========================================================
-        // NEW BILL CONTAINER
-        // ========================================================
         llNewBillContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         body.addView(llNewBillContainer)
 
-        // Row 1: Purchase Date * | Bill No
         val dateBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -439,7 +431,7 @@ class PurchaseActivity : AppCompatActivity() {
             textSize = 16f
             gravity = Gravity.CENTER
             background = roundBg(fieldBlueTint, 8, borderBlue, 1)
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
                 marginStart = dp(6)
             }
             setOnClickListener { etPurchaseDate.performClick() }
@@ -460,7 +452,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 2: Supplier * (with Outstanding pill) | Payment Mode *
         val supplierBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -521,7 +512,7 @@ class PurchaseActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 paymentModes
             )
-            setSelection(0) // Credit default as shown in screenshot
+            setSelection(0)
             background = roundBg(fieldBlueTint, 8, borderBlue, 1)
             minimumHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -544,7 +535,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 3: Item * | Stock Lot ID (with Refresh button)
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@PurchaseActivity,
@@ -593,7 +583,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 4: No. of Bags | Bag Charge / Bag (Rs)
         etBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
             setText("0")
         }
@@ -617,7 +606,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 5: Purchase Kgs * | Rate / Kg (Rs) *
         etPurchaseKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val kgsBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -637,7 +625,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // + Add Item to Purchase Bill Button
         btnAddItem = Button(this).apply {
             text = "⊕   Add Item to Purchase Bill"
             textSize = 14.5f
@@ -656,7 +643,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
         llNewBillContainer.addView(btnAddItem)
 
-        // ADDED ITEMS CARD
         val addedCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -704,7 +690,7 @@ class PurchaseActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(inkDark)
                 gravity = if (c == "#" || c == "Item") Gravity.START else Gravity.CENTER
-                minWidth = when (c) {
+                minimumWidth = when (c) {
                     "#" -> dp(32)
                     "Item" -> dp(88)
                     "Bags / Kgs" -> dp(115)
@@ -724,7 +710,6 @@ class PurchaseActivity : AppCompatActivity() {
         addedCard.addView(hScroll)
         llNewBillContainer.addView(addedCard)
 
-        // PURCHASE SUMMARY CARD
         val summaryBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -825,9 +810,6 @@ class PurchaseActivity : AppCompatActivity() {
         summaryBox.addView(summarySplit)
         llNewBillContainer.addView(summaryBox)
 
-        // ========================================================
-        // EDIT BILL CONTAINER
-        // ========================================================
         llEditBillContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -913,7 +895,6 @@ class PurchaseActivity : AppCompatActivity() {
         llEditBillContainer.addView(btnUpdateBill)
         body.addView(llEditBillContainer)
 
-        // 3. BOTTOM ACTION BAR (Save Draft | Save Purchase & Create Stock | Clear)
         val bottomActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1119,7 +1100,7 @@ class PurchaseActivity : AppCompatActivity() {
                         if (bold) setTypeface(null, Typeface.BOLD)
                         setTextColor(colorHex)
                         gravity = align
-                        minWidth = dp(wDp)
+                        minimumWidth = dp(wDp)
                     }
                 }
 
@@ -1138,7 +1119,7 @@ class PurchaseActivity : AppCompatActivity() {
                 val actionRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    minWidth = dp(86)
+                    minimumWidth = dp(86)
                 }
 
                 val btnEditRow = TextView(this).apply {
@@ -1157,7 +1138,10 @@ class PurchaseActivity : AppCompatActivity() {
                         if (iIdx >= 0) spItem.setSelection(iIdx)
                         etStockLotId.setText(rowItem.lotId)
                         etBags.setText(rowItem.bags.toString())
-                        etBagCharge.setText(if (abs(rowItem.bagChargePerBag % 1.0) < 0.005) rowItem.bagChargePerBag.toLong().toString() else fmtMoney(rowItem.bagChargePerBag))
+                        etBagCharge.setText(
+                            if (abs(rowItem.bagChargePerBag % 1.0) < 0.005) rowItem.bagChargePerBag.toLong().toString()
+                            else fmtMoney(rowItem.bagChargePerBag)
+                        )
                         etPurchaseKgs.setText(fmtKgs(rowItem.kgs))
                         etRatePerKg.setText(fmtMoney(rowItem.ratePerKg))
                     }
