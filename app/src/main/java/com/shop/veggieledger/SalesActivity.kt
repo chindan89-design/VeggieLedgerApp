@@ -162,7 +162,6 @@ class SalesActivity : AppCompatActivity() {
     private var isUpdatingPayment = false
     private var activePaymentCardMode = "CASH"
 
-    // Colors matching screenshot
     private val headerBlue = Color.parseColor("#1D4ED8")
     private val headerDarkBlue = Color.parseColor("#1E3A8A")
     private val pageBg = Color.parseColor("#EFF6FF")
@@ -219,8 +218,7 @@ class SalesActivity : AppCompatActivity() {
     }
 
     private fun fmtKgs(v: Double): String {
-        return if (abs(v % 1.0) < 0.005) String.format(Locale.US, "%.2f", v)
-        else String.format(Locale.US, "%.2f", v)
+        return String.format(Locale.US, "%.2f", v)
     }
 
     private fun safeNum(doc: DocumentSnapshot, vararg keys: String): Double {
@@ -324,7 +322,7 @@ class SalesActivity : AppCompatActivity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             elevation = dp(1).toFloat()
 
-            val topRow = LinearLayout(this@PurchaseActivity).apply {
+            val topRow = LinearLayout(this@SalesActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -334,7 +332,7 @@ class SalesActivity : AppCompatActivity() {
                     bottomMargin = dp(6)
                 }
             }
-            topRow.addView(TextView(this@PurchaseActivity).apply {
+            topRow.addView(TextView(this@SalesActivity).apply {
                 text = "▪"
                 textSize = 14f
                 setTextColor(headerBlue)
@@ -344,7 +342,7 @@ class SalesActivity : AppCompatActivity() {
                     marginEnd = dp(6)
                 }
             })
-            topRow.addView(TextView(this@PurchaseActivity).apply {
+            topRow.addView(TextView(this@SalesActivity).apply {
                 text = if (required) "$label *" else label
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
@@ -394,7 +392,6 @@ class SalesActivity : AppCompatActivity() {
             setBackgroundColor(pageBg)
         }
 
-        // 1. TOP BLUE HEADER (Sales Entry • Wholesale Trading)
         val topHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -455,7 +452,6 @@ class SalesActivity : AppCompatActivity() {
         scroll.addView(pageBody)
         rootContainer.addView(scroll)
 
-        // 2. MODE SWITCHER (+ New Bill | Edit Bill)
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -497,15 +493,11 @@ class SalesActivity : AppCompatActivity() {
         tabBar.addView(btnTabEditBill)
         pageBody.addView(tabBar)
 
-        // ======================================================
-        // NEW BILL CONTAINER
-        // ======================================================
         llNewBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         pageBody.addView(llNewBillView)
 
-        // Row 1: Sales Date * | Bill No
         val dateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -540,7 +532,6 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // Row 2: Customer * (Search + Outstanding pill) | 3 Payment Cards (Cash | GPay | Credit)
         val custRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -600,7 +591,6 @@ class SalesActivity : AppCompatActivity() {
         }
         val customerCard = makeFieldCard("Customer", true, custRow, tvCustomerOutstanding)
 
-        // 3 Mini Payment Cards (Cash | GPay | Credit)
         val payCardsStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -705,14 +695,13 @@ class SalesActivity : AppCompatActivity() {
 
         llNewBillView.addView(twoColRow(customerCard, payCardsStrip))
 
-        // Row 3: Item * (Default COCONUT) | Rate / Kg *
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 itemOptions
             )
-            setSelection(0) // Default COCONUT
+            setSelection(0)
             background = roundBg(cardWhite, 8, borderGray, 1)
             minimumHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -743,7 +732,6 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // Row 4: Stock Batch (Oldest to Newest, Gross KGs, Hide Empty) | Coconut Quality
         spStockBatch = Spinner(this).apply {
             background = roundBg(fieldTint, 8, borderBlue, 1)
             minimumHeight = dp(38)
@@ -811,7 +799,6 @@ class SalesActivity : AppCompatActivity() {
         }
         llNewBillView.addView(tvStockInfoBanner)
 
-        // Row 5: Qty (Kgs) * | Amount
         etQtyKgs = makeSmallEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val qtyWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -846,7 +833,6 @@ class SalesActivity : AppCompatActivity() {
         etQtyKgs.addTextChangedListener(lineCalcWatcher)
         etRatePerKg.addTextChangedListener(lineCalcWatcher)
 
-        // + Add Item to Sales Bill Button
         btnAddItemToBill = Button(this).apply {
             text = "⊕   Add Item to Sales Bill"
             textSize = 14.5f
@@ -865,7 +851,6 @@ class SalesActivity : AppCompatActivity() {
         }
         llNewBillView.addView(btnAddItemToBill)
 
-        // ADDED ITEMS CARD
         val addedCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -909,7 +894,7 @@ class SalesActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(inkDark)
                 gravity = if (c == "#" || c == "Item") Gravity.START else Gravity.CENTER
-                minWidth = when (c) {
+                minimumWidth = when (c) {
                     "#" -> dp(30)
                     "Item" -> dp(95)
                     "Qty (Kgs)" -> dp(82)
@@ -929,7 +914,6 @@ class SalesActivity : AppCompatActivity() {
         addedCard.addView(hScroll)
         llNewBillView.addView(addedCard)
 
-        // SALES SUMMARY CARD
         val summaryCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 12, borderBlue, 1)
@@ -1038,9 +1022,6 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(payWatcher)
         etGpayAmt.addTextChangedListener(payWatcher)
 
-        // ======================================================
-        // EDIT BILL CONTAINER
-        // ======================================================
         llEditBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -1106,7 +1087,6 @@ class SalesActivity : AppCompatActivity() {
         })
         pageBody.addView(llEditBillView)
 
-        // 3. BOTTOM ACTION BAR (Print Bill | Save Sales & Update Stock | Clear)
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1383,7 +1363,6 @@ class SalesActivity : AppCompatActivity() {
                     )
                 }
 
-                // Oldest to Newest ordering
                 allBatches.sortBy { it.sortTime }
                 filterBatches()
             }
@@ -1545,7 +1524,7 @@ class SalesActivity : AppCompatActivity() {
                         if (bold) setTypeface(null, Typeface.BOLD)
                         setTextColor(color)
                         gravity = align
-                        minWidth = dp(wDp)
+                        minimumWidth = dp(wDp)
                     }
                 }
 
@@ -1564,7 +1543,7 @@ class SalesActivity : AppCompatActivity() {
                 val actBox = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    minWidth = dp(86)
+                    minimumWidth = dp(86)
                 }
 
                 val btnEdit = TextView(this).apply {
@@ -1662,7 +1641,6 @@ class SalesActivity : AppCompatActivity() {
         val batch: WriteBatch = db.batch()
         val salesCol = db.collection("sales")
 
-        // Save each grid item as an individual record under the Customer Name
         snapshot.forEachIndexed { idx, line ->
             val ratio = if (total > 0.0) (line.amount / total) else (1.0 / snapshot.size)
             val docRef = salesCol.document()
@@ -1695,7 +1673,6 @@ class SalesActivity : AppCompatActivity() {
             batch.set(docRef, record)
         }
 
-        // Deduct sold KGs from stock_batches
         val groupedByBatch = snapshot.filter { it.stockId.isNotEmpty() }.groupBy { it.stockId }
         for ((bId, lines) in groupedByBatch) {
             val batchObj = allBatches.firstOrNull { it.id == bId } ?: continue
