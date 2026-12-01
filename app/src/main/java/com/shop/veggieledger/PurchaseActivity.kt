@@ -1,1128 +1,1382 @@
 package com.shop.veggieledger
 
-import android.app.AlertDialog
 import android.app.DatePickerDialog
-import android.content.res.ColorStateList
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
+import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.TableRow
+import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
-import com.shop.veggieledger.databinding.ActivityPurchaseBinding
-import org.json.JSONArray
-import org.json.JSONObject
+import com.google.firebase.firestore.WriteBatch
 import java.text.SimpleDateFormat
-import java.util.*
-import kotlin.math.floor
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.abs
 
 class PurchaseActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityPurchaseBinding
     private val db = FirebaseFirestore.getInstance()
 
-    private lateinit var nosContainerLayout: LinearLayout
-    private lateinit var etTotalNos: EditText
-    private lateinit var etEditableBatchId: EditText
+    // Mode Tabs
+    private lateinit var btnTabNewBill: TextView
+    private lateinit var btnTabEditBill: TextView
+    private lateinit var llNewBillContainer: LinearLayout
+    private lateinit var llEditBillContainer: LinearLayout
 
-    private val allSuppliers = JSONArray()
-    private val filteredSupplierMap = HashMap<String, String>()
-    private val filteredSupplierNames = ArrayList<String>()
-    private val editFilterSupplierList = ArrayList<String>()
+    // New Bill Fields
+    private lateinit var etPurchaseDate: EditText
+    private lateinit var etBillNo: EditText
+    private lateinit var actvSupplier: AutoCompleteTextView
+    private lateinit var tvSupplierOutstanding: TextView
+    private lateinit var spPaymentMode: Spinner
+    private lateinit var spItem: Spinner
+    private lateinit var etStockLotId: EditText
+    private lateinit var btnRefreshLot: TextView
+    private lateinit var etBags: EditText
+    private lateinit var etBagCharge: EditText
+    private lateinit var etPurchaseKgs: EditText
+    private lateinit var etRatePerKg: EditText
+    private lateinit var btnAddItem: Button
 
-    private var selectedSupplierId: String = ""
-    private var selectedSupplierName: String = ""
-    private var selectedDateStr: String = ""
-    private var selectedDayStr: String = ""
-    private var editFilterDateStr: String = ""
-    private var dailyPurchaseIndex: Int = 0
+    // Added Items Table & Summary
+    private lateinit var llAddedItemsRows: LinearLayout
+    private lateinit var tvSummaryBags: TextView
+    private lateinit var tvSummaryKgs: TextView
+    private lateinit var tvSummaryBagCharges: TextView
+    private lateinit var tvGrandTotal: TextView
 
-    private val itemNames = arrayListOf("Onion", "Garlic", "Coconut")
-    private var selectedItemName: String = "Onion"
-    private val cartItems = JSONArray()
-    private var grandTotal = 0.0
+    // Edit Bill Tab Views
+    private lateinit var spSavedPurchases: Spinner
+    private lateinit var etEditSupplier: EditText
+    private lateinit var etEditItem: EditText
+    private lateinit var etEditBags: EditText
+    private lateinit var etEditKgs: EditText
+    private lateinit var etEditRate: EditText
+    private lateinit var etEditAmount: EditText
 
-    private var isEditMode: Boolean = false
-    private var editingPurchaseDocId: String = ""
-    private var oldSupplierId: String = ""
-    private var oldPayMode: String = ""
-    private var oldGrandTotal: Double = 0.0
-    private var oldBatchId: String = ""
-    private val oldCartItemsJson = JSONArray()
+    // Bottom Actions
+    private lateinit var btnSaveDraft: Button
+    private lateinit var btnSavePurchase: Button
+    private lateinit var btnClear: Button
 
-    private var suppressKudumiAutoCalc: Boolean = false
+    data class PurchaseLineItem(
+        var itemName: String,
+        var lotId: String,
+        var bags: Int,
+        var bagChargePerBag: Double,
+        var kgs: Double,
+        var ratePerKg: Double,
+        var amount: Double
+    )
 
-    private val payModes = arrayListOf("Credit", "Cash", "GPay / UPI", "Bank Transfer")
+    data class SavedPurchaseDoc(
+        val docId: String,
+        val label: String,
+        val supplierName: String,
+        val itemName: String,
+        val bags: Int,
+        val kgs: Double,
+        val rate: Double,
+        val amount: Double
+    )
+
+    private val supplierNames = ArrayList<String>()
+    private val supplierOutstandingMap = HashMap<String, Double>()
+    private val addedItems = ArrayList<PurchaseLineItem>()
+    private val savedPurchases = ArrayList<SavedPurchaseDoc>()
+
+    private val itemOptions = listOf("COCONUT", "Tomato", "Onion", "Potato")
+    private val paymentModes = listOf("Credit", "Cash", "GPay / UPI", "Multiple / Split")
+
+    private var selectedDateStr = ""
+    private var editingItemIndex = -1
+    private var isEditBillMode = false
+
+    // Palette matching screenshot
+    private val headerBlue = Color.parseColor("#1D4ED8")
+    private val headerDarkBlue = Color.parseColor("#1E3A8A")
+    private val pageBg = Color.parseColor("#EFF6FF")
+    private val cardWhite = Color.parseColor("#FFFFFF")
+    private val fieldBlueTint = Color.parseColor("#E0F2FE")
+    private val borderBlue = Color.parseColor("#93C5FD")
+    private val borderGray = Color.parseColor("#CBD5E1")
+    private val inkDark = Color.parseColor("#0F172A")
+    private val inkMuted = Color.parseColor("#475569")
+    private val greenBtn = Color.parseColor("#16A34A")
+    private val purpleBtn = Color.parseColor("#7E22CE")
+    private val orangeBtn = Color.parseColor("#EA580C")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityPurchaseBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-
-        supportActionBar?.title = "Purchase Entry"
-
-        injectEditableBatchIdBox()
-        injectTotalNosFieldBeforeTotalKgs()
-
-        binding.btnModeNewPurchase.setOnClickListener { switchToNewMode() }
-        binding.btnModeEditPurchase.setOnClickListener { switchToEditMode() }
+        supportActionBar?.hide()
+        buildPurchaseUi()
 
         val cal = Calendar.getInstance()
-        updateSelectedDate(cal)
-        editFilterDateStr = selectedDateStr
-        binding.etEditPurFilterDate.setText(editFilterDateStr)
+        val sdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+        selectedDateStr = sdf.format(cal.time)
+        etPurchaseDate.setText(selectedDateStr)
 
-        binding.etPurchaseDate.setOnClickListener {
-            DatePickerDialog(this, { _, y, m, d ->
-                cal.set(y, m, d)
-                updateSelectedDate(cal)
-                fetchNextBillNumber()
-            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+        etPurchaseDate.setOnClickListener {
+            DatePickerDialog(
+                this,
+                { _, y, m, d ->
+                    cal.set(y, m, d)
+                    selectedDateStr = sdf.format(cal.time)
+                    etPurchaseDate.setText(selectedDateStr)
+                },
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH),
+                cal.get(Calendar.DAY_OF_MONTH)
+            ).show()
         }
 
-        val editCal = Calendar.getInstance()
-        binding.etEditPurFilterDate.setOnClickListener {
-            DatePickerDialog(this, { _, y, m, d ->
-                editCal.set(y, m, d)
-                editFilterDateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(editCal.time)
-                binding.etEditPurFilterDate.setText(editFilterDateStr)
-                loadPurchasesForEditFilter()
-            }, editCal.get(Calendar.YEAR), editCal.get(Calendar.MONTH), editCal.get(Calendar.DAY_OF_MONTH)).show()
-        }
+        loadSuppliers()
+        generateNextPurchaseBillNo()
+        refreshAddedItemsTable()
+    }
 
-        binding.spEditPurFilterSupplier.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
-                if (isEditMode) loadPurchasesForEditFilter()
-            }
-            override fun onNothingSelected(p0: AdapterView<*>?) {}
-        }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-        val defaultItemAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, itemNames)
-        defaultItemAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        binding.spItem.adapter = defaultItemAdapter
+    private fun fmtMoney(v: Double): String {
+        return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%,.2f", v)
+    }
 
-        binding.spItem.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
-                selectedItemName = binding.spItem.selectedItem?.toString() ?: "Onion"
-                onItemChanged(selectedItemName)
-            }
-            override fun onNothingSelected(p0: AdapterView<*>?) {}
-        }
+    private fun fmtKgs(v: Double): String {
+        return if (abs(v % 1.0) < 0.005) String.format(Locale.US, "%.2f", v)
+        else String.format(Locale.US, "%.2f", v)
+    }
 
-        fetchNextBillNumber()
-
-        val payAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, payModes)
-        payAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        binding.spPayMode.adapter = payAdapter
-
-        binding.actvSupplier.setOnItemClickListener { _, _, _, _ -> updateLotIdPreview() }
-
-        val liveIdWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateLotIdPreview() }
-            override fun afterTextChanged(s: Editable?) {}
-        }
-        binding.actvSupplier.addTextChangedListener(liveIdWatcher)
-        binding.etBags.addTextChangedListener(liveIdWatcher)
-        etTotalNos.addTextChangedListener(liveIdWatcher)
-
-        binding.etNetKgs.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (selectedItemName.equals("Coconut", ignoreCase = true) && !suppressKudumiAutoCalc) {
-                    calculateCoconutKudumi()
-                    updateCoconutNetWeightPreview()
+    private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
+        for (k in keys) {
+            val raw = doc.get(k) ?: continue
+            when (raw) {
+                is Number -> {
+                    val d = raw.toDouble()
+                    if (abs(d) > 0.0) return d
+                }
+                is String -> {
+                    val parsed = raw.trim().replace("₹", "").replace(",", "").toDoubleOrNull()
+                    if (parsed != null && abs(parsed) > 0.0) return parsed
                 }
             }
-            override fun afterTextChanged(s: Editable?) {}
+        }
+        return 0.0
+    }
+
+    private fun roundBg(
+        fillColor: Int,
+        radiusDp: Int = 10,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fillColor)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(strokeDp), strokeColor)
+            }
+        }
+    }
+
+    private fun makeMiniBadge(iconText: String, bgHex: Int = fieldBlueTint): TextView {
+        return TextView(this).apply {
+            text = iconText
+            textSize = 16f
+            gravity = Gravity.CENTER
+            background = roundBg(bgHex, 8, borderBlue, 1)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                marginEnd = dp(6)
+            }
+        }
+    }
+
+    private fun makeFieldCard(
+        titleText: String,
+        required: Boolean = false,
+        contentView: View,
+        footerView: View? = null
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 12, borderBlue, 1)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            elevation = dp(1).toFloat()
+
+            val header = LinearLayout(this@PurchaseActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            header.addView(makeMiniBadge("▪"))
+
+            val lbl = TextView(this@PurchaseActivity).apply {
+                text = if (required) "$titleText *" else titleText
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(inkDark)
+            }
+            header.addView(lbl)
+            addView(header)
+
+            addView(contentView)
+
+            if (footerView != null) {
+                addView(footerView)
+            }
+        }
+    }
+
+    private fun makeStyledEdit(
+        hintText: String,
+        inputTypeFlags: Int,
+        tintedBg: Boolean = false
+    ): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            inputType = inputTypeFlags
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setHintTextColor(inkMuted)
+            background = roundBg(if (tintedBg) fieldBlueTint else cardWhite, 8, borderGray, 1)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            minHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+    }
+
+    private fun twoColumnPair(leftCard: View, rightCard: View): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            (leftCard.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.weight = 1f
+                it.marginEnd = dp(4)
+            } ?: run {
+                leftCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(4)
+                }
+            }
+            (rightCard.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.weight = 1f
+                it.marginStart = dp(4)
+            } ?: run {
+                rightCard.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(4)
+                }
+            }
+            addView(leftCard)
+            addView(rightCard)
+        }
+    }
+
+    private fun buildPurchaseUi() {
+        val outerRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(pageBg)
+        }
+
+        // 1. TOP ROYAL BLUE HEADER
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(headerBlue)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(4).toFloat()
+        }
+        topBar.addView(TextView(this).apply {
+            text = "🛒"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, dp(10), 0)
         })
-
-        val netWeightWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (selectedItemName.equals("Coconut", ignoreCase = true)) {
-                    updateCoconutNetWeightPreview()
-                }
-            }
-            override fun afterTextChanged(s: Editable?) {}
+        val titleStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        binding.etKudumi.addTextChangedListener(netWeightWatcher)
-        binding.etThadukki.addTextChangedListener(netWeightWatcher)
-
-        loadItemsFromDb()
-        loadAllSuppliers()
-        refreshCartGrid()
-
-        binding.btnAddItem.setOnClickListener {
-            val purchaseKgs = binding.etNetKgs.text.toString().toDoubleOrNull() ?: 0.0
-            // Allow 0 or blank Rate/Kg when Kgs, Bags, or Nos are entered
-            val ratePerKg = binding.etRatePerKg.text.toString().toDoubleOrNull() ?: 0.0
-
-            val isOnion = selectedItemName.equals("Onion", ignoreCase = true)
-            val isCoconut = selectedItemName.equals("Coconut", ignoreCase = true)
-
-            val totalNos = if (isCoconut) (etTotalNos.text.toString().toIntOrNull() ?: 0) else 0
-            val bags = if (isOnion) (binding.etBags.text.toString().toIntOrNull() ?: 0) else 0
-            val bagRate = if (isOnion) (binding.etBagRate.text.toString().toDoubleOrNull() ?: 10.0) else 0.0
-
-            val kudumi = if (isCoconut) (binding.etKudumi.text.toString().toDoubleOrNull() ?: 0.0) else 0.0
-            val thadukki = if (isCoconut) (binding.etThadukki.text.toString().toDoubleOrNull() ?: 0.0) else 0.0
-
-            if (purchaseKgs <= 0.0 && totalNos <= 0 && bags <= 0) {
-                Toast.makeText(this, "Enter valid Purchase Kgs, Bags, or Nos", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            val netKgs = (purchaseKgs - kudumi - thadukki).coerceAtLeast(0.0)
-            val lineTotal = (netKgs * ratePerKg) + (bags * bagRate)
-
-            val row = JSONObject()
-            row.put("itemName", selectedItemName)
-            row.put("nos", totalNos)
-            row.put("bags", bags)
-            row.put("bagRate", bagRate)
-            row.put("purchaseKgs", purchaseKgs)
-            row.put("kudumi", kudumi)
-            row.put("thadukki", thadukki)
-            row.put("netKgs", netKgs)
-            row.put("ratePerKg", ratePerKg)
-            row.put("lineTotal", lineTotal)
-
-            cartItems.put(row)
-            refreshCartGrid()
-
-            etTotalNos.setText("")
-            binding.etBags.setText("")
-            binding.etNetKgs.setText("")
-            binding.etRatePerKg.setText("")
-            binding.etKudumi.setText("")
-            binding.etThadukki.setText("")
-            binding.tvCoconutNetWeight.text = "Net Weight: 0.00 Kgs"
-            binding.btnAddItem.text = "+ ADD ITEM TO PURCHASE BILL"
-            updateLotIdPreview()
-        }
-
-        binding.btnSavePurchase.setOnClickListener {
-            val typedSupplier = binding.actvSupplier.text.toString().trim()
-            if (typedSupplier.isEmpty() || !filteredSupplierMap.containsKey(typedSupplier)) {
-                Toast.makeText(this, "Please select a valid Supplier", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (cartItems.length() == 0) {
-                Toast.makeText(this, "Add at least one item to bill", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (isEditMode && editingPurchaseDocId.isEmpty()) {
-                Toast.makeText(this, "Please select a purchase bill above to edit", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            selectedSupplierName = typedSupplier
-            selectedSupplierId = filteredSupplierMap[typedSupplier] ?: ""
-            updateLotIdPreview()
-
-            val billNo = binding.etBillNo.text.toString().trim()
-            val batchId = if (isEditMode && editingPurchaseDocId.isNotEmpty()) {
-                etEditableBatchId.text.toString().trim().uppercase(Locale.getDefault()).ifEmpty {
-                    binding.tvGeneratedBatchId.text.toString().trim()
-                }
-            } else {
-                binding.tvGeneratedBatchId.text.toString().trim()
-            }
-            val payMode = binding.spPayMode.selectedItem.toString()
-
-            val itemsForDb = ArrayList<Any>()
-            for (i in 0 until cartItems.length()) {
-                val row = cartItems.getJSONObject(i)
-                val map = HashMap<String, Any>()
-                map["itemName"] = row.getString("itemName")
-                map["nos"] = row.optInt("nos", 0)
-                map["bags"] = row.getInt("bags")
-                map["bagRate"] = row.getDouble("bagRate")
-                map["purchaseKgs"] = row.getDouble("purchaseKgs")
-                map["kudumi"] = row.getDouble("kudumi")
-                map["thadukki"] = row.getDouble("thadukki")
-                map["netKgs"] = row.getDouble("netKgs")
-                map["ratePerKg"] = row.getDouble("ratePerKg")
-                map["lineTotal"] = row.getDouble("lineTotal")
-                itemsForDb.add(map)
-            }
-
-            binding.btnSavePurchase.isEnabled = false
-
-            if (isEditMode && editingPurchaseDocId.isNotEmpty()) {
-                val updateData = hashMapOf<String, Any>(
-                    "billNo" to billNo,
-                    "batchId" to batchId,
-                    "supplierId" to selectedSupplierId,
-                    "supplierName" to selectedSupplierName,
-                    "payMode" to payMode,
-                    "date" to selectedDateStr,
-                    "items" to itemsForDb,
-                    "grandTotal" to grandTotal
-                )
-                db.collection("purchases").document(editingPurchaseDocId).update(updateData)
-                    .addOnSuccessListener {
-                        reconcileStockAndSupplierOnEdit(editingPurchaseDocId, batchId, payMode)
-                    }
-                    .addOnFailureListener {
-                        binding.btnSavePurchase.isEnabled = true
-                        Toast.makeText(this, "Failed to update purchase", Toast.LENGTH_SHORT).show()
-                    }
-            } else {
-                val purchaseId = db.collection("purchases").document().id
-                val purchaseData = hashMapOf(
-                    "id" to purchaseId,
-                    "billNo" to billNo,
-                    "batchId" to batchId,
-                    "supplierId" to selectedSupplierId,
-                    "supplierName" to selectedSupplierName,
-                    "payMode" to payMode,
-                    "date" to selectedDateStr,
-                    "timestamp" to System.currentTimeMillis(),
-                    "items" to itemsForDb,
-                    "grandTotal" to grandTotal
-                )
-
-                db.collection("purchases").document(purchaseId).set(purchaseData)
-                    .addOnSuccessListener {
-                        createStockBatchesAndBalance(purchaseId, batchId, payMode)
-                    }
-                    .addOnFailureListener {
-                        binding.btnSavePurchase.isEnabled = true
-                        Toast.makeText(this, "Failed to save purchase", Toast.LENGTH_SHORT).show()
-                    }
-            }
-        }
-    }
-
-    private fun injectEditableBatchIdBox() {
-        val parent = binding.tvGeneratedBatchId.parent as? ViewGroup ?: return
-        val insertIdx = parent.indexOfChild(binding.tvGeneratedBatchId) + 1
-
-        etEditableBatchId = EditText(this)
-        etEditableBatchId.hint = "Edit Stock / Lot ID (e.g. MUR-26-0)"
-        etEditableBatchId.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-        etEditableBatchId.setBackgroundResource(android.R.drawable.edit_text)
-        etEditableBatchId.setTextColor(Color.parseColor("#E65100"))
-        etEditableBatchId.setTypeface(null, Typeface.BOLD)
-        etEditableBatchId.visibility = View.GONE
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.setMargins(0, 4, 0, 8)
-        etEditableBatchId.layoutParams = lp
-
-        etEditableBatchId.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (isEditMode && editingPurchaseDocId.isNotEmpty()) {
-                    binding.tvGeneratedBatchId.text = s?.toString()?.trim()?.uppercase(Locale.getDefault()) ?: ""
-                }
-            }
-            override fun afterTextChanged(s: Editable?) {}
+        titleStack.addView(TextView(this).apply {
+            text = "Purchase Entry"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
         })
+        titleStack.addView(TextView(this).apply {
+            text = "Wholesale Trading"
+            textSize = 12f
+            setTextColor(Color.parseColor("#DBEAFE"))
+        })
+        topBar.addView(titleStack)
 
-        parent.addView(etEditableBatchId, insertIdx)
-    }
+        topBar.addView(TextView(this).apply {
+            text = "🏠"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener {
+                startActivity(Intent(this@PurchaseActivity, DashboardActivity::class.java))
+                finish()
+            }
+        })
+        topBar.addView(TextView(this).apply {
+            text = "⋮"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                Toast.makeText(this@PurchaseActivity, "Wholesale Purchase Ledger", Toast.LENGTH_SHORT).show()
+            }
+        })
+        outerRoot.addView(topBar)
 
-    private fun injectTotalNosFieldBeforeTotalKgs() {
-        val parent = binding.etNetKgs.parent as? ViewGroup ?: return
-        var insertIndex = parent.indexOfChild(binding.etNetKgs)
-        if (insertIndex > 0 && parent.getChildAt(insertIndex - 1) is TextView) {
-            insertIndex -= 1
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            setPadding(dp(10), dp(10), dp(10), dp(16))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(body)
+        outerRoot.addView(scroll)
+
+        // 2. MODE TABS (+ New Bill | Edit Bill)
+        val tabStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundBg(cardWhite, 12, borderBlue, 1)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        btnTabNewBill = TextView(this).apply {
+            text = "+  New Bill"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = roundBg(headerBlue, 9)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(3)
+            }
+            setOnClickListener { switchBillMode(false) }
+        }
+        btnTabEditBill = TextView(this).apply {
+            text = "✎  Edit Bill"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(inkDark)
+            background = roundBg(Color.TRANSPARENT, 9)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(3)
+            }
+            setOnClickListener { switchBillMode(true) }
+        }
+        tabStrip.addView(btnTabNewBill)
+        tabStrip.addView(btnTabEditBill)
+        body.addView(tabStrip)
+
+        // ========================================================
+        // NEW BILL CONTAINER
+        // ========================================================
+        llNewBillContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        body.addView(llNewBillContainer)
+
+        // Row 1: Purchase Date * | Bill No
+        val dateBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        etPurchaseDate = makeStyledEdit("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT).apply {
+            isFocusable = false
+            isClickable = true
+        }
+        val calBtn = TextView(this).apply {
+            text = "📅"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            background = roundBg(fieldBlueTint, 8, borderBlue, 1)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { etPurchaseDate.performClick() }
+        }
+        dateBox.addView(etPurchaseDate)
+        dateBox.addView(calBtn)
+
+        etBillNo = makeStyledEdit("PUR-010", InputType.TYPE_CLASS_TEXT, tintedBg = true)
+        val billBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etBillNo)
         }
 
-        nosContainerLayout = LinearLayout(this)
-        nosContainerLayout.orientation = LinearLayout.VERTICAL
-        nosContainerLayout.visibility = View.GONE
-        val boxLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        boxLp.setMargins(0, 0, 0, 8)
-        nosContainerLayout.layoutParams = boxLp
-
-        val lblNos = TextView(this)
-        lblNos.text = "Total Nos (Coconut)"
-        lblNos.textSize = 12f
-        lblNos.setTypeface(null, Typeface.BOLD)
-        lblNos.setTextColor(Color.parseColor("#1B5E20"))
-
-        etTotalNos = EditText(this)
-        etTotalNos.hint = "Enter Total Nos"
-        etTotalNos.inputType = InputType.TYPE_CLASS_NUMBER
-        etTotalNos.setBackgroundResource(android.R.drawable.edit_text)
-        etTotalNos.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+        llNewBillContainer.addView(
+            twoColumnPair(
+                makeFieldCard("Purchase Date", required = true, contentView = dateBox),
+                makeFieldCard("Bill No", required = false, contentView = billBox)
+            )
         )
 
-        nosContainerLayout.addView(lblNos)
-        nosContainerLayout.addView(etTotalNos)
-        parent.addView(nosContainerLayout, insertIndex)
+        // Row 2: Supplier * (with Outstanding pill) | Payment Mode *
+        val supplierBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actvSupplier = AutoCompleteTextView(this).apply {
+            hint = "Search Supplier..."
+            threshold = 1
+            textSize = 13f
+            setTextColor(inkDark)
+            setHintTextColor(inkMuted)
+            background = roundBg(cardWhite, 8, borderGray, 1)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            minHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showDropDown() }
+            setOnItemClickListener { parent, _, position, _ ->
+                val picked = parent.getItemAtPosition(position)?.toString() ?: ""
+                setText(picked)
+                setSelection(picked.length)
+                updateSupplierOutstandingLabel(picked)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    updateSupplierOutstandingLabel(s?.toString() ?: "")
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        val searchIcon = TextView(this).apply {
+            text = "🔍"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(36))
+            setOnClickListener { actvSupplier.showDropDown() }
+        }
+        supplierBox.addView(actvSupplier)
+        supplierBox.addView(searchIcon)
+
+        tvSupplierOutstanding = TextView(this).apply {
+            text = "✓  Outstanding: Rs. 0.00"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#166534"))
+            background = roundBg(Color.parseColor("#DCFCE7"), 8, Color.parseColor("#86EFAC"), 1)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+            }
+        }
+
+        spPaymentMode = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@PurchaseActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                paymentModes
+            )
+            setSelection(0) // Credit default as shown in screenshot
+            background = roundBg(fieldBlueTint, 8, borderBlue, 1)
+            minimumHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val modeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@PurchaseActivity).apply {
+                text = "🪙"
+                textSize = 16f
+                setPadding(0, 0, dp(6), 0)
+            })
+            addView(spPaymentMode)
+        }
+
+        llNewBillContainer.addView(
+            twoColumnPair(
+                makeFieldCard("Supplier", required = true, contentView = supplierBox, footerView = tvSupplierOutstanding),
+                makeFieldCard("Payment Mode", required = true, contentView = modeBox)
+            )
+        )
+
+        // Row 3: Item * | Stock Lot ID (with Refresh button)
+        spItem = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@PurchaseActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                itemOptions
+            )
+            background = roundBg(cardWhite, 8, borderGray, 1)
+            minimumHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    refreshLotIdForItem()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        val itemBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(spItem)
+        }
+
+        val lotBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        etStockLotId = makeStyledEdit("SUP-010-01", InputType.TYPE_CLASS_TEXT, tintedBg = true)
+        btnRefreshLot = TextView(this).apply {
+            text = "⟳"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = roundBg(headerBlue, 8)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { refreshLotIdForItem() }
+        }
+        lotBox.addView(etStockLotId)
+        lotBox.addView(btnRefreshLot)
+
+        llNewBillContainer.addView(
+            twoColumnPair(
+                makeFieldCard("Item", required = true, contentView = itemBox),
+                makeFieldCard("Stock Lot ID", required = false, contentView = lotBox)
+            )
+        )
+
+        // Row 4: No. of Bags | Bag Charge / Bag (Rs)
+        etBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
+            setText("0")
+        }
+        val bagsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etBags)
+        }
+
+        etBagCharge = makeStyledEdit("10", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
+            setText("10")
+        }
+        val bagChargeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etBagCharge)
+        }
+
+        llNewBillContainer.addView(
+            twoColumnPair(
+                makeFieldCard("No. of Bags", required = false, contentView = bagsBox),
+                makeFieldCard("Bag Charge / Bag (Rs)", required = false, contentView = bagChargeBox)
+            )
+        )
+
+        // Row 5: Purchase Kgs * | Rate / Kg (Rs) *
+        etPurchaseKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val kgsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etPurchaseKgs)
+        }
+
+        etRatePerKg = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val rateBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etRatePerKg)
+        }
+
+        llNewBillContainer.addView(
+            twoColumnPair(
+                makeFieldCard("Purchase Kgs", required = true, contentView = kgsBox),
+                makeFieldCard("Rate / Kg (Rs)", required = true, contentView = rateBox)
+            )
+        )
+
+        // + Add Item to Purchase Bill Button
+        btnAddItem = Button(this).apply {
+            text = "⊕   Add Item to Purchase Bill"
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundBg(greenBtn, 10)
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(10)
+            }
+            setOnClickListener { addOrUpdatePurchaseItem() }
+        }
+        llNewBillContainer.addView(btnAddItem)
+
+        // ADDED ITEMS CARD
+        val addedCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 12, borderBlue, 1)
+            setPadding(0, 0, 0, dp(8))
+            elevation = dp(2).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+
+        val addedBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(headerDarkBlue)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        addedBanner.addView(TextView(this).apply {
+            text = "📋  Added Items"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        addedCard.addView(addedBanner)
+
+        val hScroll = HorizontalScrollView(this).apply {
+            setPadding(dp(6), dp(6), dp(6), dp(2))
+        }
+        val tableBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val colHeaders = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(fieldBlueTint)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+        }
+        val cols = listOf("#", "Item", "Bags / Kgs", "Rate", "Amount", "Action")
+        for (c in cols) {
+            colHeaders.addView(TextView(this).apply {
+                text = c
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(inkDark)
+                gravity = if (c == "#" || c == "Item") Gravity.START else Gravity.CENTER
+                minWidth = when (c) {
+                    "#" -> dp(32)
+                    "Item" -> dp(88)
+                    "Bags / Kgs" -> dp(115)
+                    "Rate" -> dp(72)
+                    "Amount" -> dp(84)
+                    else -> dp(86)
+                }
+            })
+        }
+        tableBox.addView(colHeaders)
+
+        llAddedItemsRows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        tableBox.addView(llAddedItemsRows)
+        hScroll.addView(tableBox)
+        addedCard.addView(hScroll)
+        llNewBillContainer.addView(addedCard)
+
+        // PURCHASE SUMMARY CARD
+        val summaryBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 12, borderBlue, 1)
+            setPadding(0, 0, 0, dp(10))
+            elevation = dp(2).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+
+        val summaryBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(headerDarkBlue)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        summaryBanner.addView(TextView(this).apply {
+            text = "📊  Purchase Summary"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        summaryBox.addView(summaryBanner)
+
+        val summarySplit = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(4))
+        }
+
+        val leftStats = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
+        }
+        tvSummaryBags = TextView(this).apply {
+            text = "Total Bags          :  0"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        tvSummaryKgs = TextView(this).apply {
+            text = "Total Purchase Kgs :  0.00 Kgs"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        tvSummaryBagCharges = TextView(this).apply {
+            text = "Bag Charges       :  ₹0.00"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        leftStats.addView(tvSummaryBags)
+        leftStats.addView(tvSummaryKgs)
+        leftStats.addView(tvSummaryBagCharges)
+
+        val divider = View(this).apply {
+            setBackgroundColor(borderGray)
+            layoutParams = LinearLayout.LayoutParams(dp(1), dp(72)).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            }
+        }
+
+        val rightGrandTotalBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundBg(Color.parseColor("#DCFCE7"), 10, Color.parseColor("#86EFAC"), 1)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
+        }
+        rightGrandTotalBox.addView(TextView(this).apply {
+            text = "Grand Total"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            gravity = Gravity.CENTER
+        })
+        tvGrandTotal = TextView(this).apply {
+            text = "₹0.00"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#14532D"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        }
+        rightGrandTotalBox.addView(tvGrandTotal)
+
+        summarySplit.addView(leftStats)
+        summarySplit.addView(divider)
+        summarySplit.addView(rightGrandTotalBox)
+        summaryBox.addView(summarySplit)
+        llNewBillContainer.addView(summaryBox)
+
+        // ========================================================
+        // EDIT BILL CONTAINER
+        // ========================================================
+        llEditBillContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundBg(cardWhite, 12, borderBlue, 1)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        llEditBillContainer.addView(TextView(this).apply {
+            text = "Select Saved Purchase Bill"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, 0, 0, dp(6))
+        })
+        spSavedPurchases = Spinner(this).apply {
+            background = roundBg(fieldBlueTint, 8, borderBlue, 1)
+            minimumHeight = dp(42)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    populateEditPurchaseForm(position)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        llEditBillContainer.addView(spSavedPurchases)
+
+        etEditSupplier = makeStyledEdit("Supplier Name", InputType.TYPE_CLASS_TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        etEditItem = makeStyledEdit("Item", InputType.TYPE_CLASS_TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        etEditBags = makeStyledEdit("Bags", InputType.TYPE_CLASS_NUMBER).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        etEditKgs = makeStyledEdit("Kgs", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        etEditRate = makeStyledEdit("Rate", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        etEditAmount = makeStyledEdit("Amount", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val btnUpdateBill = Button(this).apply {
+            text = "Update Purchase Bill"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundBg(headerBlue, 10)
+            setOnClickListener { updateSavedPurchaseBill() }
+        }
+
+        llEditBillContainer.addView(etEditSupplier)
+        llEditBillContainer.addView(etEditItem)
+        llEditBillContainer.addView(etEditBags)
+        llEditBillContainer.addView(etEditKgs)
+        llEditBillContainer.addView(etEditRate)
+        llEditBillContainer.addView(etEditAmount)
+        llEditBillContainer.addView(btnUpdateBill)
+        body.addView(llEditBillContainer)
+
+        // 3. BOTTOM ACTION BAR (Save Draft | Save Purchase & Create Stock | Clear)
+        val bottomActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(pageBg)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
+        }
+
+        btnSaveDraft = Button(this).apply {
+            text = "💾\nSave Draft"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = roundBg(purpleBtn, 10)
+            minHeight = dp(52)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {
+                marginEnd = dp(5)
+            }
+            setOnClickListener { savePurchaseDocument(isDraft = true) }
+        }
+
+        btnSavePurchase = Button(this).apply {
+            text = "✓  Save Purchase &\nCreate Stock"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = roundBg(greenBtn, 10)
+            minHeight = dp(52)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            }
+            setOnClickListener { savePurchaseDocument(isDraft = false) }
+        }
+
+        btnClear = Button(this).apply {
+            text = "🗑\nClear"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = roundBg(orangeBtn, 10)
+            minHeight = dp(52)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f).apply {
+                marginStart = dp(5)
+            }
+            setOnClickListener { clearAllFields() }
+        }
+
+        bottomActions.addView(btnSaveDraft)
+        bottomActions.addView(btnSavePurchase)
+        bottomActions.addView(btnClear)
+        outerRoot.addView(bottomActions)
+
+        setContentView(outerRoot)
     }
 
-    private fun switchToNewMode() {
-        isEditMode = false
-        editingPurchaseDocId = ""
-        oldBatchId = ""
-        clearJsonArray(oldCartItemsJson)
-        binding.layoutEditPurchasePanel.visibility = View.GONE
-        etEditableBatchId.visibility = View.GONE
-        binding.tvGeneratedBatchId.visibility = View.VISIBLE
-        binding.btnModeNewPurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1565C0"))
-        binding.btnModeEditPurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#78909C"))
-        binding.tvPurchaseHeader.text = "PURCHASE BILL ENTRY FORM"
-        binding.btnSavePurchase.text = "SUBMIT PURCHASE & CREATE STOCK"
-        binding.btnSavePurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1565C0"))
-        resetFormForFreshEntry()
+    private fun switchBillMode(editMode: Boolean) {
+        isEditBillMode = editMode
+        if (editMode) {
+            llNewBillContainer.visibility = View.GONE
+            llEditBillContainer.visibility = View.VISIBLE
+            btnTabEditBill.setTextColor(Color.WHITE)
+            btnTabEditBill.background = roundBg(headerBlue, 9)
+            btnTabNewBill.setTextColor(inkDark)
+            btnTabNewBill.background = roundBg(Color.TRANSPARENT, 9)
+            loadSavedPurchasesForEdit()
+        } else {
+            llNewBillContainer.visibility = View.VISIBLE
+            llEditBillContainer.visibility = View.GONE
+            btnTabNewBill.setTextColor(Color.WHITE)
+            btnTabNewBill.background = roundBg(headerBlue, 9)
+            btnTabEditBill.setTextColor(inkDark)
+            btnTabEditBill.background = roundBg(Color.TRANSPARENT, 9)
+        }
     }
 
-    private fun switchToEditMode() {
-        isEditMode = true
-        editingPurchaseDocId = ""
-        oldBatchId = ""
-        clearJsonArray(oldCartItemsJson)
-        binding.layoutEditPurchasePanel.visibility = View.VISIBLE
-        etEditableBatchId.visibility = View.VISIBLE
-        binding.btnModeEditPurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E65100"))
-        binding.btnModeNewPurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#78909C"))
-        binding.tvPurchaseHeader.text = "EDIT / DELETE PURCHASE BILL"
-        binding.btnSavePurchase.text = "UPDATE PURCHASE BILL"
-        binding.btnSavePurchase.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E65100"))
-        resetFormForFreshEntry()
-        loadPurchasesForEditFilter()
-    }
-
-    private fun loadPurchasesForEditFilter() {
-        val selectedFilterSup = binding.spEditPurFilterSupplier.selectedItem?.toString() ?: "All Suppliers"
-        binding.llMatchingPurBillsList.removeAllViews()
-
-        val loadingTv = TextView(this)
-        loadingTv.text = "Loading purchase bills..."
-        loadingTv.setTextColor(Color.DKGRAY)
-        loadingTv.setPadding(12, 12, 12, 12)
-        binding.llMatchingPurBillsList.addView(loadingTv)
-
-        db.collection("purchases")
-            .whereEqualTo("date", editFilterDateStr)
+    private fun loadSuppliers() {
+        db.collection("suppliers")
             .get()
             .addOnSuccessListener { snap ->
-                binding.llMatchingPurBillsList.removeAllViews()
-                var matchCount = 0
+                supplierNames.clear()
+                supplierOutstandingMap.clear()
 
-                for (doc in snap) {
-                    val supName = doc.getString("supplierName") ?: ""
-                    if (selectedFilterSup != "All Suppliers" && !supName.equals(selectedFilterSup, ignoreCase = true)) {
-                        continue
-                    }
+                for (doc in snap.documents) {
+                    val name = (doc.getString("name") ?: doc.getString("supplierName") ?: "").trim()
+                    if (name.isEmpty()) continue
+                    if (!supplierNames.contains(name)) supplierNames.add(name)
 
-                    matchCount++
-                    val billNo = doc.getString("billNo") ?: doc.id
-                    val lotId = doc.getString("batchId") ?: ""
-                    val total = doc.getDouble("grandTotal") ?: 0.0
-                    val pMode = doc.getString("payMode") ?: "Credit"
-
-                    val rowCard = LinearLayout(this)
-                    rowCard.orientation = LinearLayout.HORIZONTAL
-                    rowCard.gravity = Gravity.CENTER_VERTICAL
-                    rowCard.setBackgroundColor(Color.WHITE)
-                    rowCard.setPadding(16, 14, 16, 14)
-                    val cardLp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    cardLp.setMargins(0, 0, 0, 10)
-                    rowCard.layoutParams = cardLp
-
-                    val infoTv = TextView(this)
-                    infoTv.text = "$billNo | Stock ID: $lotId\n$supName | $pMode | Rs. %.2f".format(total)
-                    infoTv.setTextColor(Color.parseColor("#1565C0"))
-                    infoTv.setTypeface(null, Typeface.BOLD)
-                    infoTv.textSize = 13f
-                    val infoLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    infoTv.layoutParams = infoLp
-
-                    val editBtn = TextView(this)
-                    editBtn.text = "EDIT"
-                    editBtn.setTextColor(Color.WHITE)
-                    editBtn.setBackgroundColor(Color.parseColor("#1565C0"))
-                    editBtn.setTypeface(null, Typeface.BOLD)
-                    editBtn.textSize = 12f
-                    editBtn.setPadding(24, 14, 24, 14)
-                    val editLp = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                    editLp.setMargins(8, 0, 8, 0)
-                    editBtn.layoutParams = editLp
-                    editBtn.setOnClickListener {
-                        populateFormFromPurchaseDoc(doc.id, doc.data)
-                    }
-
-                    val delBtn = TextView(this)
-                    delBtn.text = "DEL"
-                    delBtn.setTextColor(Color.WHITE)
-                    delBtn.setBackgroundColor(Color.parseColor("#C62828"))
-                    delBtn.setTypeface(null, Typeface.BOLD)
-                    delBtn.textSize = 12f
-                    delBtn.setPadding(24, 14, 24, 14)
-                    delBtn.setOnClickListener {
-                        confirmAndDeletePurchaseBill(doc.id, billNo, doc.data)
-                    }
-
-                    rowCard.addView(infoTv)
-                    rowCard.addView(editBtn)
-                    rowCard.addView(delBtn)
-                    binding.llMatchingPurBillsList.addView(rowCard)
+                    val outVal = safeDouble(doc, "outstanding", "balance", "closingBalance", "openingBalance")
+                    supplierOutstandingMap[name.lowercase(Locale.getDefault())] = outVal
                 }
 
-                if (matchCount == 0) {
-                    val noTv = TextView(this)
-                    noTv.text = "No purchase bills found for $editFilterDateStr ($selectedFilterSup)."
-                    noTv.setTextColor(Color.RED)
-                    noTv.setPadding(12, 14, 12, 14)
-                    binding.llMatchingPurBillsList.addView(noTv)
+                supplierNames.sortBy { it.lowercase(Locale.getDefault()) }
+                actvSupplier.setAdapter(
+                    ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, supplierNames)
+                )
+            }
+    }
+
+    private fun updateSupplierOutstandingLabel(nameRaw: String) {
+        val outAmt = supplierOutstandingMap[nameRaw.trim().lowercase(Locale.getDefault())] ?: 0.0
+        tvSupplierOutstanding.text = "✓  Outstanding: Rs. ${fmtMoney(outAmt)}"
+    }
+
+    private fun generateNextPurchaseBillNo() {
+        db.collection("purchases")
+            .get()
+            .addOnSuccessListener { snap ->
+                var maxNum = 9
+                for (doc in snap.documents) {
+                    val bNo = doc.getString("billNo") ?: ""
+                    val num = bNo.filter { it.isDigit() }.toIntOrNull()
+                    if (num != null && num > maxNum) maxNum = num
                 }
-            }
-            .addOnFailureListener {
-                binding.llMatchingPurBillsList.removeAllViews()
-                Toast.makeText(this, "Error loading purchases", Toast.LENGTH_SHORT).show()
-            }
-    }
-
-    private fun confirmAndDeletePurchaseBill(docId: String, billNo: String, data: Map<String, Any>) {
-        AlertDialog.Builder(this)
-            .setTitle("Delete Purchase Bill")
-            .setMessage("Are you sure you want to delete $billNo? Associated stock lot and Supplier balance will be adjusted.")
-            .setPositiveButton("DELETE") { _, _ ->
-                deletePurchaseBillAndRestore(docId, data)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun deletePurchaseBillAndRestore(docId: String, data: Map<String, Any>) {
-        val supId = data["supplierId"]?.toString() ?: ""
-        val pMode = data["payMode"]?.toString() ?: "Credit"
-        val totalAmt = (data["grandTotal"] as? Number)?.toDouble() ?: 0.0
-        val lotId = data["batchId"]?.toString() ?: ""
-
-        db.collection("purchases").document(docId).delete()
-            .addOnSuccessListener {
-                db.collection("stock_batches").whereEqualTo("purchaseId", docId).get()
-                    .addOnSuccessListener { bSnap ->
-                        if (!bSnap.isEmpty) {
-                            for (bDoc in bSnap) bDoc.reference.delete()
-                        } else if (lotId.isNotEmpty()) {
-                            db.collection("stock_batches").whereEqualTo("batchId", lotId).get()
-                                .addOnSuccessListener { fallbackSnap ->
-                                    for (fDoc in fallbackSnap) fDoc.reference.delete()
-                                }
-                        }
-                    }
-
-                if (pMode.equals("Credit", ignoreCase = true) && supId.isNotEmpty()) {
-                    val supRef = db.collection("suppliers").document(supId)
-                    db.runTransaction { tr ->
-                        val snap = tr.get(supRef)
-                        if (snap.exists()) {
-                            val curr = snap.getDouble("currentBalance") ?: 0.0
-                            tr.update(supRef, "currentBalance", (curr - totalAmt).coerceAtLeast(0.0))
-                        }
-                    }
-                }
-
-                if (editingPurchaseDocId == docId) {
-                    editingPurchaseDocId = ""
-                    resetFormForFreshEntry()
-                }
-                Toast.makeText(this, "Purchase Bill Deleted!", Toast.LENGTH_SHORT).show()
-                loadPurchasesForEditFilter()
-            }
-            .addOnFailureListener {
-                Toast.makeText(this, "Failed to delete purchase", Toast.LENGTH_SHORT).show()
+                val nextNum = maxNum + 1
+                etBillNo.setText(String.format(Locale.US, "PUR-%03d", nextNum))
+                refreshLotIdForItem()
             }
     }
 
-    private fun populateFormFromPurchaseDoc(docId: String, data: Map<String, Any>) {
-        editingPurchaseDocId = docId
-        oldSupplierId = data["supplierId"]?.toString() ?: ""
-        oldPayMode = data["payMode"]?.toString() ?: "Credit"
-        oldGrandTotal = (data["grandTotal"] as? Number)?.toDouble() ?: 0.0
-        oldBatchId = data["batchId"]?.toString() ?: ""
-
-        val bNo = data["billNo"]?.toString() ?: ""
-        val sName = data["supplierName"]?.toString() ?: ""
-        val bDate = data["date"]?.toString() ?: editFilterDateStr
-
-        selectedDateStr = bDate
-        if (bDate.length >= 2) selectedDayStr = bDate.substring(0, 2)
-        binding.etPurchaseDate.setText(bDate)
-        binding.etBillNo.setText(bNo)
-        binding.tvGeneratedBatchId.text = oldBatchId
-        etEditableBatchId.setText(oldBatchId)
-
-        val payIdx = payModes.indexOfFirst { it.equals(oldPayMode, ignoreCase = true) }
-        if (payIdx >= 0) binding.spPayMode.setSelection(payIdx)
-
-        clearJsonArray(cartItems)
-        clearJsonArray(oldCartItemsJson)
-        val rawItems = data["items"] as? List<*>
-        var firstItemName = "Onion"
-        if (rawItems != null) {
-            for (idx in rawItems.indices) {
-                val map = rawItems[idx] as? Map<*, *> ?: continue
-                val iName = map["itemName"]?.toString() ?: "Onion"
-                if (idx == 0) firstItemName = iName
-                val obj = JSONObject()
-                obj.put("itemName", iName)
-                obj.put("nos", (map["nos"] as? Number)?.toInt() ?: 0)
-                obj.put("bags", (map["bags"] as? Number)?.toInt() ?: 0)
-                obj.put("bagRate", (map["bagRate"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("purchaseKgs", (map["purchaseKgs"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("kudumi", (map["kudumi"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("thadukki", (map["thadukki"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("netKgs", (map["netKgs"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("ratePerKg", (map["ratePerKg"] as? Number)?.toDouble() ?: 0.0)
-                obj.put("lineTotal", (map["lineTotal"] as? Number)?.toDouble() ?: 0.0)
-                cartItems.put(obj)
-                oldCartItemsJson.put(JSONObject(obj.toString()))
-            }
-        }
-
-        val itemIdx = itemNames.indexOfFirst { it.equals(firstItemName, ignoreCase = true) }
-        if (itemIdx >= 0) binding.spItem.setSelection(itemIdx)
-
-        if (oldSupplierId.isNotEmpty() && sName.isNotEmpty()) {
-            filteredSupplierMap[sName] = oldSupplierId
-        }
-        binding.actvSupplier.setText(sName, false)
-
-        refreshCartGrid()
-        Toast.makeText(this, "Loaded $bNo (Stock ID: $oldBatchId) for editing", Toast.LENGTH_SHORT).show()
+    private fun refreshLotIdForItem() {
+        val billDigits = etBillNo.text.toString().filter { it.isDigit() }.ifEmpty { "10" }
+        val itemSeq = String.format(Locale.US, "%02d", addedItems.size + 1)
+        val formattedBill = String.format(Locale.US, "%03d", billDigits.toIntOrNull() ?: 10)
+        etStockLotId.setText("SUP-$formattedBill-$itemSeq")
     }
 
-    private fun loadGridRowIntoFormForEdit(index: Int) {
-        if (index < 0 || index >= cartItems.length()) return
-        val row = cartItems.getJSONObject(index)
-        val iName = row.getString("itemName")
-        val nos = row.optInt("nos", 0)
-        val bags = row.getInt("bags")
-        val bagRate = row.getDouble("bagRate")
-        val purKgs = row.getDouble("purchaseKgs")
-        val kudumi = row.getDouble("kudumi")
-        val thadukki = row.getDouble("thadukki")
-        val rate = row.getDouble("ratePerKg")
+    private fun addOrUpdatePurchaseItem() {
+        val itemName = spItem.selectedItem?.toString() ?: "Tomato"
+        val bags = etBags.text.toString().trim().toIntOrNull() ?: 0
+        val bagCharge = etBagCharge.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val kgs = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
 
-        suppressKudumiAutoCalc = true
-
-        val itemIdx = itemNames.indexOfFirst { it.equals(iName, ignoreCase = true) }
-        if (itemIdx >= 0) {
-            binding.spItem.setSelection(itemIdx)
-            selectedItemName = itemNames[itemIdx]
-        }
-
-        val isOnion = iName.equals("Onion", ignoreCase = true)
-        val isCoconut = iName.equals("Coconut", ignoreCase = true)
-
-        binding.layoutOnionFields.visibility = if (isOnion) View.VISIBLE else View.GONE
-        binding.layoutCoconutFields.visibility = if (isCoconut) View.VISIBLE else View.GONE
-        nosContainerLayout.visibility = if (isCoconut) View.VISIBLE else View.GONE
-
-        if (isCoconut) {
-            etTotalNos.setText(if (nos > 0) nos.toString() else "")
-        } else {
-            etTotalNos.setText("")
-        }
-
-        if (isOnion) {
-            binding.etBags.setText(if (bags > 0) bags.toString() else "")
-            binding.etBagRate.setText(bagRate.toString())
-        }
-
-        binding.etNetKgs.setText(purKgs.toString())
-        binding.etRatePerKg.setText(rate.toString())
-
-        if (isCoconut) {
-            binding.etKudumi.setText(kudumi.toString())
-            binding.etThadukki.setText(thadukki.toString())
-            updateCoconutNetWeightPreview()
-        }
-
-        suppressKudumiAutoCalc = false
-
-        cartItems.remove(index)
-        refreshCartGrid()
-        updateLotIdPreview()
-
-        binding.btnAddItem.text = "UPDATE ITEM IN BILL"
-        Toast.makeText(this, "Editing $iName — update values & tap UPDATE ITEM IN BILL", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun updateSelectedDate(cal: Calendar) {
-        selectedDateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(cal.time)
-        selectedDayStr = SimpleDateFormat("dd", Locale.getDefault()).format(cal.time)
-        binding.etPurchaseDate.setText(selectedDateStr)
-    }
-
-    private fun onItemChanged(itemName: String) {
-        val isOnion = itemName.equals("Onion", ignoreCase = true)
-        val isCoconut = itemName.equals("Coconut", ignoreCase = true)
-
-        binding.layoutOnionFields.visibility = if (isOnion) View.VISIBLE else View.GONE
-        nosContainerLayout.visibility = if (isCoconut) View.VISIBLE else View.GONE
-
-        if (isCoconut) {
-            binding.layoutCoconutFields.visibility = View.VISIBLE
-            if (!suppressKudumiAutoCalc) {
-                calculateCoconutKudumi()
-            }
-            updateCoconutNetWeightPreview()
-        } else {
-            binding.layoutCoconutFields.visibility = View.GONE
-            if (!suppressKudumiAutoCalc) {
-                etTotalNos.setText("")
-                binding.etKudumi.setText("")
-                binding.etThadukki.setText("")
-                binding.tvCoconutNetWeight.text = "Net Weight: 0.00 Kgs"
-            }
-        }
-
-        val currentSup = binding.actvSupplier.text.toString().trim()
-        filterSuppliersForItem(itemName, preserveName = if (editingPurchaseDocId.isNotEmpty() || suppressKudumiAutoCalc) currentSup else "")
-        updateLotIdPreview()
-    }
-
-    private fun filterSuppliersForItem(itemName: String, preserveName: String = "") {
-        filteredSupplierMap.clear()
-        filteredSupplierNames.clear()
-
-        for (i in 0 until allSuppliers.length()) {
-            val obj = allSuppliers.getJSONObject(i)
-            val id = obj.getString("id")
-            val name = obj.getString("name")
-            val mappedItem = obj.optString("mappedItem", "")
-
-            if (mappedItem.equals(itemName, ignoreCase = true) || mappedItem.isEmpty()) {
-                filteredSupplierMap[name] = id
-                filteredSupplierNames.add(name)
-            }
-        }
-
-        val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, filteredSupplierNames)
-        binding.actvSupplier.setAdapter(adapter)
-        binding.actvSupplier.setText(preserveName, false)
-    }
-
-    private fun calculateCoconutKudumi() {
-        val purKgs = binding.etNetKgs.text.toString().toDoubleOrNull() ?: 0.0
-        if (purKgs > 0.0) {
-            val rawThreePercent = purKgs * 0.03
-            val wholePart = floor(rawThreePercent).toInt()
-            val decimalPart = rawThreePercent - wholePart
-            val finalKudumi = if (decimalPart >= 0.5) (wholePart + 1) else wholePart
-            binding.etKudumi.setText(finalKudumi.toString())
-        } else {
-            binding.etKudumi.setText("")
-        }
-    }
-
-    private fun updateCoconutNetWeightPreview() {
-        val purKgs = binding.etNetKgs.text.toString().toDoubleOrNull() ?: 0.0
-        val kudumi = binding.etKudumi.text.toString().toDoubleOrNull() ?: 0.0
-        val thadukki = binding.etThadukki.text.toString().toDoubleOrNull() ?: 0.0
-        val netKgs = (purKgs - kudumi - thadukki).coerceAtLeast(0.0)
-        binding.tvCoconutNetWeight.text = "Net Weight: %.2f Kgs".format(netKgs)
-    }
-
-    private fun fetchNextBillNumber() {
-        db.collection("purchases").get().addOnSuccessListener { snap ->
-            val nextNum = snap.size() + 1
-            if (!isEditMode) {
-                binding.etBillNo.setText(String.format(Locale.getDefault(), "PUR-%03d", nextNum))
-            }
-
-            var sameDayCount = 0
-            for (doc in snap) {
-                if ((doc.getString("date") ?: "").trim() == selectedDateStr) {
-                    sameDayCount++
-                }
-            }
-            dailyPurchaseIndex = sameDayCount
-            updateLotIdPreview()
-        }
-    }
-
-    private fun updateLotIdPreview() {
-        if (isEditMode && editingPurchaseDocId.isNotEmpty()) {
-            return
-        }
-        val supplierName = binding.actvSupplier.text.toString()
-        val cleanName = supplierName.replace("[^A-Za-z]".toRegex(), "").uppercase(Locale.getDefault())
-        val prefix = when {
-            cleanName.length >= 3 -> cleanName.substring(0, 3)
-            cleanName.isNotEmpty() -> cleanName.padEnd(3, 'X')
-            else -> "SUP"
-        }
-
-        val dayOnly = selectedDayStr.ifEmpty {
-            selectedDateStr.substringBefore("-").padStart(2, '0')
-        }
-        val indexStr = dailyPurchaseIndex.toString()
-
-        binding.tvGeneratedBatchId.text = "$prefix-$dayOnly-$indexStr"
-    }
-
-    private fun loadItemsFromDb() {
-        db.collection("items").get().addOnSuccessListener { snap ->
-            for (doc in snap) {
-                val n = doc.getString("name") ?: doc.getString("itemName") ?: doc.getString("item")
-                if (!n.isNullOrBlank() && itemNames.none { it.equals(n, ignoreCase = true) }) {
-                    itemNames.add(n)
-                }
-            }
-            val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, itemNames)
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spItem.adapter = adapter
-        }
-    }
-
-    private fun loadAllSuppliers() {
-        db.collection("suppliers").get().addOnSuccessListener { snap ->
-            clearJsonArray(allSuppliers)
-            editFilterSupplierList.clear()
-            editFilterSupplierList.add("All Suppliers")
-
-            for (doc in snap) {
-                val name = doc.getString("name") ?: continue
-                val obj = JSONObject()
-                obj.put("id", doc.id)
-                obj.put("name", name)
-                obj.put("mappedItem", doc.getString("mappedItem") ?: "")
-                allSuppliers.put(obj)
-                editFilterSupplierList.add(name)
-            }
-
-            filterSuppliersForItem(selectedItemName)
-
-            val filterAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, editFilterSupplierList)
-            filterAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spEditPurFilterSupplier.adapter = filterAdapter
-        }
-    }
-
-    private fun makeCell(text: String, alignRight: Boolean = false, bold: Boolean = false, colorHex: String = "#000000"): TextView {
-        val tv = TextView(this)
-        tv.text = text
-        tv.setTextColor(Color.parseColor(colorHex))
-        tv.textSize = 12f
-        tv.setPadding(16, 14, 16, 14)
-        tv.gravity = if (alignRight) Gravity.END else Gravity.START
-        if (bold) tv.setTypeface(null, Typeface.BOLD)
-        return tv
-    }
-
-    private fun refreshCartGrid() {
-        val childCount = binding.tlPurchaseGrid.childCount
-        if (childCount > 1) {
-            binding.tlPurchaseGrid.removeViews(1, childCount - 1)
-        }
-
-        grandTotal = 0.0
-
-        if (cartItems.length() == 0) {
-            val emptyRow = TableRow(this)
-            emptyRow.setBackgroundColor(Color.WHITE)
-            val emptyTv = TextView(this)
-            emptyTv.text = "No items added yet."
-            emptyTv.setTextColor(Color.GRAY)
-            emptyTv.setPadding(20, 20, 20, 20)
-            val params = TableRow.LayoutParams()
-            params.span = 8
-            emptyTv.layoutParams = params
-            emptyRow.addView(emptyTv)
-            binding.tlPurchaseGrid.addView(emptyRow)
-            binding.tvGrandTotal.text = "Grand Total: Rs. 0.00"
+        if (kgs <= 0.0 || rate <= 0.0) {
+            Toast.makeText(this, "Enter Purchase Kgs and Rate / Kg", Toast.LENGTH_SHORT).show()
             return
         }
 
-        for (idx in 0 until cartItems.length()) {
-            val row = cartItems.getJSONObject(idx)
-            val name = row.getString("itemName")
-            val nos = row.optInt("nos", 0)
-            val bags = row.getInt("bags")
-            val purKgs = row.getDouble("purchaseKgs")
-            val kudumi = row.getDouble("kudumi")
-            val thadukki = row.getDouble("thadukki")
-            val netKgs = row.getDouble("netKgs")
-            val rate = row.getDouble("ratePerKg")
-            val total = row.getDouble("lineTotal")
-            grandTotal += total
+        val itemAmt = (kgs * rate) + (bags * bagCharge)
+        val lotId = etStockLotId.text.toString().trim().ifEmpty { "SUP-010-01" }
 
-            val tableRow = TableRow(this)
-            tableRow.setBackgroundColor(if (idx % 2 == 0) Color.WHITE else Color.parseColor("#F1F8FF"))
+        val line = PurchaseLineItem(
+            itemName = itemName,
+            lotId = lotId,
+            bags = bags,
+            bagChargePerBag = bagCharge,
+            kgs = kgs,
+            ratePerKg = rate,
+            amount = itemAmt
+        )
 
-            val dedText = if (name.equals("Coconut", ignoreCase = true)) {
-                "%.0f+%.0f".format(kudumi, thadukki)
-            } else "-"
-
-            val countText = when {
-                name.equals("Coconut", ignoreCase = true) && nos > 0 -> "$nos Nos"
-                bags > 0 -> "$bags Bags"
-                nos > 0 -> "$nos Nos"
-                else -> "-"
-            }
-
-            tableRow.addView(makeCell(name, alignRight = false, bold = true))
-            tableRow.addView(makeCell(countText, alignRight = true, bold = (nos > 0)))
-            tableRow.addView(makeCell("%.1f".format(purKgs), alignRight = true))
-            tableRow.addView(makeCell(dedText, alignRight = true))
-            tableRow.addView(makeCell("%.2f".format(netKgs), alignRight = true, bold = true, colorHex = "#1B5E20"))
-            tableRow.addView(makeCell("%.2f".format(rate), alignRight = true))
-            tableRow.addView(makeCell("%.2f".format(total), alignRight = true, bold = true, colorHex = "#1565C0"))
-
-            val actionLayout = LinearLayout(this)
-            actionLayout.orientation = LinearLayout.HORIZONTAL
-            actionLayout.gravity = Gravity.CENTER
-
-            val editCellBtn = TextView(this)
-            editCellBtn.text = "EDIT"
-            editCellBtn.setTextColor(Color.parseColor("#1565C0"))
-            editCellBtn.setTypeface(null, Typeface.BOLD)
-            editCellBtn.textSize = 11f
-            editCellBtn.setPadding(12, 14, 12, 14)
-            editCellBtn.setOnClickListener {
-                loadGridRowIntoFormForEdit(idx)
-            }
-
-            val delBtn = TextView(this)
-            delBtn.text = "X"
-            delBtn.setTextColor(Color.RED)
-            delBtn.setTypeface(null, Typeface.BOLD)
-            delBtn.textSize = 12f
-            delBtn.setPadding(14, 14, 14, 14)
-            delBtn.setOnClickListener {
-                cartItems.remove(idx)
-                refreshCartGrid()
-                updateLotIdPreview()
-            }
-
-            actionLayout.addView(editCellBtn)
-            actionLayout.addView(delBtn)
-            tableRow.addView(actionLayout)
-
-            binding.tlPurchaseGrid.addView(tableRow)
+        if (editingItemIndex in addedItems.indices) {
+            addedItems[editingItemIndex] = line
+            editingItemIndex = -1
+            btnAddItem.text = "⊕   Add Item to Purchase Bill"
+        } else {
+            addedItems.add(line)
         }
 
-        binding.tvGrandTotal.text = "Grand Total: Rs. %.2f".format(grandTotal)
+        etBags.setText("0")
+        etPurchaseKgs.setText("")
+        etRatePerKg.setText("")
+        refreshLotIdForItem()
+        refreshAddedItemsTable()
     }
 
-    private fun clearJsonArray(arr: JSONArray) {
-        while (arr.length() > 0) arr.remove(0)
-    }
+    private fun refreshAddedItemsTable() {
+        llAddedItemsRows.removeAllViews()
 
-    private fun resetFormForFreshEntry() {
-        clearJsonArray(cartItems)
-        grandTotal = 0.0
-        selectedSupplierId = ""
-        selectedSupplierName = ""
+        var totalBags = 0
+        var totalKgs = 0.0
+        var totalBagCharges = 0.0
+        var grandTotal = 0.0
 
-        binding.actvSupplier.setText("")
-        etEditableBatchId.setText("")
-        etTotalNos.setText("")
-        binding.etBags.setText("")
-        binding.etBagRate.setText("10")
-        binding.etNetKgs.setText("")
-        binding.etRatePerKg.setText("")
-        binding.etKudumi.setText("")
-        binding.etThadukki.setText("")
-        binding.tvCoconutNetWeight.text = "Net Weight: 0.00 Kgs"
-        binding.spPayMode.setSelection(0)
-        binding.btnAddItem.text = "+ ADD ITEM TO PURCHASE BILL"
+        if (addedItems.isEmpty()) {
+            llAddedItemsRows.addView(TextView(this).apply {
+                text = "No items added yet."
+                textSize = 12f
+                setTextColor(inkMuted)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+            })
+        } else {
+            addedItems.forEachIndexed { idx, rowItem ->
+                totalBags += rowItem.bags
+                totalKgs += rowItem.kgs
+                totalBagCharges += (rowItem.bags * rowItem.bagChargePerBag)
+                grandTotal += rowItem.amount
 
-        refreshCartGrid()
-        if (!isEditMode) fetchNextBillNumber() else {
-            binding.etBillNo.setText("")
-            binding.tvGeneratedBatchId.text = ""
+                val rowView = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(if (idx % 2 == 0) cardWhite else Color.parseColor("#F8FAFC"))
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                }
+
+                fun cell(txt: String, wDp: Int, bold: Boolean = false, colorHex: Int = inkDark, align: Int = Gravity.CENTER): TextView {
+                    return TextView(this).apply {
+                        text = txt
+                        textSize = 12f
+                        if (bold) setTypeface(null, Typeface.BOLD)
+                        setTextColor(colorHex)
+                        gravity = align
+                        minWidth = dp(wDp)
+                    }
+                }
+
+                val bagsKgsText = if (rowItem.bags > 0) {
+                    "${rowItem.bags} Bags\n(${fmtKgs(rowItem.kgs)} Kgs)"
+                } else {
+                    "${fmtKgs(rowItem.kgs)} Kgs"
+                }
+
+                rowView.addView(cell((idx + 1).toString(), 32, true, inkDark, Gravity.START))
+                rowView.addView(cell(rowItem.itemName, 88, true, inkDark, Gravity.START))
+                rowView.addView(cell(bagsKgsText, 115, false, inkDark, Gravity.CENTER))
+                rowView.addView(cell("₹${fmtMoney(rowItem.ratePerKg)}", 72, false, inkDark, Gravity.CENTER))
+                rowView.addView(cell("₹${fmtMoney(rowItem.amount)}", 84, true, inkDark, Gravity.CENTER))
+
+                val actionRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    minWidth = dp(86)
+                }
+
+                val btnEditRow = TextView(this).apply {
+                    text = "✎"
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = roundBg(headerBlue, 6)
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(30)).apply {
+                        marginEnd = dp(4)
+                    }
+                    setOnClickListener {
+                        editingItemIndex = idx
+                        btnAddItem.text = "✓   Update Item in Purchase Bill"
+                        val iIdx = itemOptions.indexOfFirst { it.equals(rowItem.itemName, true) }
+                        if (iIdx >= 0) spItem.setSelection(iIdx)
+                        etStockLotId.setText(rowItem.lotId)
+                        etBags.setText(rowItem.bags.toString())
+                        etBagCharge.setText(if (abs(rowItem.bagChargePerBag % 1.0) < 0.005) rowItem.bagChargePerBag.toLong().toString() else fmtMoney(rowItem.bagChargePerBag))
+                        etPurchaseKgs.setText(fmtKgs(rowItem.kgs))
+                        etRatePerKg.setText(fmtMoney(rowItem.ratePerKg))
+                    }
+                }
+
+                val btnDelRow = TextView(this).apply {
+                    text = "🗑"
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = roundBg(Color.parseColor("#DC2626"), 6)
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(30))
+                    setOnClickListener {
+                        addedItems.removeAt(idx)
+                        if (editingItemIndex == idx) {
+                            editingItemIndex = -1
+                            btnAddItem.text = "⊕   Add Item to Purchase Bill"
+                        }
+                        refreshAddedItemsTable()
+                    }
+                }
+
+                actionRow.addView(btnEditRow)
+                actionRow.addView(btnDelRow)
+                rowView.addView(actionRow)
+                llAddedItemsRows.addView(rowView)
+            }
         }
-        updateLotIdPreview()
 
-        binding.btnSavePurchase.isEnabled = true
+        tvSummaryBags.text = "Total Bags          :  $totalBags"
+        tvSummaryKgs.text = "Total Purchase Kgs :  ${fmtKgs(totalKgs)} Kgs"
+        tvSummaryBagCharges.text = "Bag Charges       :  ₹${fmtMoney(totalBagCharges)}"
+        tvGrandTotal.text = "₹${fmtMoney(grandTotal)}"
     }
 
-    private fun createStockBatchesAndBalance(purchaseId: String, batchId: String, payMode: String) {
-        for (i in 0 until cartItems.length()) {
-            val row = cartItems.getJSONObject(i)
-            val itemName = row.getString("itemName")
-            val nos = row.optInt("nos", 0)
-            val bags = row.getInt("bags")
-            val netKgs = row.getDouble("netKgs")
-            val rate = row.getDouble("ratePerKg")
+    private fun savePurchaseDocument(isDraft: Boolean) {
+        val supplier = actvSupplier.text.toString().trim()
+        if (supplier.isEmpty()) {
+            Toast.makeText(this, "Please select or enter Supplier", Toast.LENGTH_SHORT).show()
+            return
+        }
 
-            val batchDoc = db.collection("stock_batches").document()
-            val batchData = hashMapOf(
-                "purchaseId" to purchaseId,
-                "batchId" to batchId,
-                "supplierId" to selectedSupplierId,
-                "supplierName" to selectedSupplierName,
-                "itemName" to itemName,
-                "availableBags" to if (bags > 0) bags else nos,
-                "availableNos" to nos,
-                "availableKgs" to netKgs,
-                "purchaseRate" to rate,
-                "timestamp" to System.currentTimeMillis()
+        if (addedItems.isEmpty()) {
+            val kgs = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+            val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
+            if (kgs > 0.0 && rate > 0.0) {
+                addOrUpdatePurchaseItem()
+            }
+        }
+
+        if (addedItems.isEmpty()) {
+            Toast.makeText(this, "Please add at least one item", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val billNo = etBillNo.text.toString().trim()
+        val payMode = spPaymentMode.selectedItem?.toString() ?: "Credit"
+        val totalBags = addedItems.sumOf { it.bags }
+        val totalKgs = addedItems.sumOf { it.kgs }
+        val totalBagCharges = addedItems.sumOf { it.bags * it.bagChargePerBag }
+        val grandTotal = addedItems.sumOf { it.amount }
+        val statusText = if (isDraft) "DRAFT" else "CONFIRMED"
+
+        val batch: WriteBatch = db.batch()
+        val purchaseDoc = db.collection("purchases").document()
+
+        val itemsPayload = addedItems.map { line ->
+            mapOf(
+                "itemName" to line.itemName,
+                "lotId" to line.lotId,
+                "bags" to line.bags,
+                "bagChargePerBag" to line.bagChargePerBag,
+                "kgs" to line.kgs,
+                "ratePerKg" to line.ratePerKg,
+                "amount" to line.amount
             )
-            batchDoc.set(batchData)
         }
 
-        if (payMode.equals("Credit", ignoreCase = true) && selectedSupplierId.isNotEmpty()) {
-            val supRef = db.collection("suppliers").document(selectedSupplierId)
-            db.runTransaction { tr ->
-                val snap = tr.get(supRef)
-                val curr = snap.getDouble("currentBalance") ?: 0.0
-                tr.update(supRef, "currentBalance", curr + grandTotal)
+        val purchaseMap = hashMapOf<String, Any>(
+            "date" to selectedDateStr,
+            "billNo" to billNo,
+            "supplierName" to supplier,
+            "name" to supplier,
+            "paymentMode" to payMode,
+            "status" to statusText,
+            "totalBags" to totalBags,
+            "totalKgs" to totalKgs,
+            "bagCharges" to totalBagCharges,
+            "grandTotal" to grandTotal,
+            "amount" to grandTotal,
+            "items" to itemsPayload,
+            "createdAt" to System.currentTimeMillis()
+        )
+        batch.set(purchaseDoc, purchaseMap)
+
+        if (!isDraft) {
+            for (line in addedItems) {
+                val stockRef = db.collection("stock_batches").document()
+                val stockMap = hashMapOf<String, Any>(
+                    "date" to selectedDateStr,
+                    "billNo" to billNo,
+                    "supplierName" to supplier,
+                    "stockCode" to line.lotId,
+                    "batchNo" to line.lotId,
+                    "itemName" to line.itemName,
+                    "name" to line.itemName,
+                    "availableBags" to line.bags,
+                    "bags" to line.bags,
+                    "grossKgs" to line.kgs,
+                    "totalKgs" to line.kgs,
+                    "kgs" to line.kgs,
+                    "netKgs" to line.kgs,
+                    "rate" to line.ratePerKg,
+                    "purchaseRate" to line.ratePerKg,
+                    "createdAt" to System.currentTimeMillis()
+                )
+                batch.set(stockRef, stockMap)
             }
         }
 
-        Toast.makeText(this, "Purchase Saved ($batchId) & Stock Added!", Toast.LENGTH_SHORT).show()
-        resetFormForFreshEntry()
+        btnSavePurchase.isEnabled = false
+        btnSaveDraft.isEnabled = false
+
+        batch.commit()
+            .addOnSuccessListener {
+                btnSavePurchase.isEnabled = true
+                btnSaveDraft.isEnabled = true
+                val msg = if (isDraft) "Draft saved ($billNo)" else "Purchase saved & stock created ($billNo)"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                clearAllFields()
+            }
+            .addOnFailureListener { e ->
+                btnSavePurchase.isEnabled = true
+                btnSaveDraft.isEnabled = true
+                Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
     }
 
-    private fun reconcileStockAndSupplierOnEdit(purchaseId: String, newBatchId: String, newPayMode: String) {
-        db.collection("stock_batches").whereEqualTo("purchaseId", purchaseId).get()
-            .addOnSuccessListener { bSnap ->
-                if (!bSnap.isEmpty) {
-                    val existingDocs = bSnap.documents
-                    for (i in 0 until cartItems.length()) {
-                        val row = cartItems.getJSONObject(i)
-                        val newItemName = row.getString("itemName")
-                        val newNos = row.optInt("nos", 0)
-                        val newBags = row.getInt("bags")
-                        val newEffectiveBags = if (newBags > 0) newBags else newNos
-                        val newNetKgs = row.getDouble("netKgs")
-                        val newRate = row.getDouble("ratePerKg")
+    private fun clearAllFields() {
+        addedItems.clear()
+        editingItemIndex = -1
+        btnAddItem.text = "⊕   Add Item to Purchase Bill"
+        actvSupplier.setText("")
+        tvSupplierOutstanding.text = "✓  Outstanding: Rs. 0.00"
+        spPaymentMode.setSelection(0)
+        spItem.setSelection(0)
+        etBags.setText("0")
+        etBagCharge.setText("10")
+        etPurchaseKgs.setText("")
+        etRatePerKg.setText("")
+        refreshAddedItemsTable()
+        generateNextPurchaseBillNo()
+    }
 
-                        if (i < existingDocs.size) {
-                            val bDoc = existingDocs[i]
-                            val curAvailBags = (bDoc.getLong("availableBags") ?: 0L).toInt()
-                            val curAvailNos = (bDoc.getLong("availableNos") ?: 0L).toInt()
-                            val curAvailKgs = bDoc.getDouble("availableKgs") ?: 0.0
-
-                            var oldEffectiveBags = 0
-                            var oldNos = 0
-                            var oldNetKgs = 0.0
-                            if (i < oldCartItemsJson.length()) {
-                                val oldRow = oldCartItemsJson.getJSONObject(i)
-                                oldNos = oldRow.optInt("nos", 0)
-                                val ob = oldRow.optInt("bags", 0)
-                                oldEffectiveBags = if (ob > 0) ob else oldNos
-                                oldNetKgs = oldRow.optDouble("netKgs", 0.0)
-                            }
-
-                            val updatedAvailBags = (curAvailBags + (newEffectiveBags - oldEffectiveBags)).coerceAtLeast(0)
-                            val updatedAvailNos = (curAvailNos + (newNos - oldNos)).coerceAtLeast(0)
-                            val updatedAvailKgs = (curAvailKgs + (newNetKgs - oldNetKgs)).coerceAtLeast(0.0)
-
-                            bDoc.reference.update(
-                                hashMapOf<String, Any>(
-                                    "batchId" to newBatchId,
-                                    "supplierId" to selectedSupplierId,
-                                    "supplierName" to selectedSupplierName,
-                                    "itemName" to newItemName,
-                                    "availableBags" to updatedAvailBags,
-                                    "availableNos" to updatedAvailNos,
-                                    "availableKgs" to updatedAvailKgs,
-                                    "purchaseRate" to newRate
-                                )
-                            )
-                        } else {
-                            val batchDoc = db.collection("stock_batches").document()
-                            batchDoc.set(
-                                hashMapOf(
-                                    "purchaseId" to purchaseId,
-                                    "batchId" to newBatchId,
-                                    "supplierId" to selectedSupplierId,
-                                    "supplierName" to selectedSupplierName,
-                                    "itemName" to newItemName,
-                                    "availableBags" to newEffectiveBags,
-                                    "availableNos" to newNos,
-                                    "availableKgs" to newNetKgs,
-                                    "purchaseRate" to newRate,
-                                    "timestamp" to System.currentTimeMillis()
-                                )
-                            )
-                        }
-                    }
-                    if (existingDocs.size > cartItems.length()) {
-                        for (j in cartItems.length() until existingDocs.size) {
-                            existingDocs[j].reference.delete()
-                        }
-                    }
-                } else if (oldBatchId.isNotEmpty()) {
-                    db.collection("stock_batches").whereEqualTo("batchId", oldBatchId).get()
-                        .addOnSuccessListener { fallbackSnap ->
-                            for (fDoc in fallbackSnap) {
-                                fDoc.reference.update(
-                                    hashMapOf<String, Any>(
-                                        "batchId" to newBatchId,
-                                        "supplierId" to selectedSupplierId,
-                                        "supplierName" to selectedSupplierName
-                                    )
-                                )
-                            }
-                        }
+    private fun loadSavedPurchasesForEdit() {
+        db.collection("purchases")
+            .get()
+            .addOnSuccessListener { snap ->
+                savedPurchases.clear()
+                val labels = ArrayList<String>()
+                for (doc in snap.documents) {
+                    val bNo = doc.getString("billNo") ?: ""
+                    val sup = doc.getString("supplierName") ?: doc.getString("name") ?: ""
+                    val amt = safeDouble(doc, "grandTotal", "amount")
+                    val lbl = "$bNo | $sup | ₹${fmtMoney(amt)}"
+                    savedPurchases.add(
+                        SavedPurchaseDoc(
+                            docId = doc.id,
+                            label = lbl,
+                            supplierName = sup,
+                            itemName = "",
+                            bags = safeDouble(doc, "totalBags").toInt(),
+                            kgs = safeDouble(doc, "totalKgs"),
+                            rate = 0.0,
+                            amount = amt
+                        )
+                    )
+                    labels.add(lbl)
                 }
+                spSavedPurchases.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+                if (savedPurchases.isNotEmpty()) populateEditPurchaseForm(0)
             }
+    }
 
-        if (oldPayMode.equals("Credit", ignoreCase = true) && oldSupplierId.isNotEmpty()) {
-            val oldSupRef = db.collection("suppliers").document(oldSupplierId)
-            db.runTransaction { tr ->
-                val snap = tr.get(oldSupRef)
-                if (snap.exists()) {
-                    val curr = snap.getDouble("currentBalance") ?: 0.0
-                    val afterRev = (curr - oldGrandTotal).coerceAtLeast(0.0)
-                    val finalBal = if (newPayMode.equals("Credit", ignoreCase = true) && selectedSupplierId == oldSupplierId) {
-                        afterRev + grandTotal
-                    } else {
-                        afterRev
-                    }
-                    tr.update(oldSupRef, "currentBalance", finalBal)
-                }
+    private fun populateEditPurchaseForm(pos: Int) {
+        if (pos !in savedPurchases.indices) return
+        val p = savedPurchases[pos]
+        etEditSupplier.setText(p.supplierName)
+        etEditBags.setText(p.bags.toString())
+        etEditKgs.setText(fmtKgs(p.kgs))
+        etEditAmount.setText(fmtMoney(p.amount))
+    }
+
+    private fun updateSavedPurchaseBill() {
+        val pos = spSavedPurchases.selectedItemPosition
+        if (pos !in savedPurchases.indices) return
+        val target = savedPurchases[pos]
+        val sup = etEditSupplier.text.toString().trim()
+        val bags = etEditBags.text.toString().trim().toIntOrNull() ?: 0
+        val kgs = etEditKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val amt = etEditAmount.text.toString().trim().toDoubleOrNull() ?: 0.0
+
+        db.collection("purchases").document(target.docId)
+            .update(
+                mapOf(
+                    "supplierName" to sup,
+                    "name" to sup,
+                    "totalBags" to bags,
+                    "totalKgs" to kgs,
+                    "grandTotal" to amt,
+                    "amount" to amt
+                )
+            )
+            .addOnSuccessListener {
+                Toast.makeText(this, "Updated ${target.label}", Toast.LENGTH_SHORT).show()
+                loadSavedPurchasesForEdit()
             }
-        }
-
-        if (newPayMode.equals("Credit", ignoreCase = true) && selectedSupplierId.isNotEmpty() &&
-            !(oldPayMode.equals("Credit", ignoreCase = true) && selectedSupplierId == oldSupplierId)) {
-            val newSupRef = db.collection("suppliers").document(selectedSupplierId)
-            db.runTransaction { tr ->
-                val snap = tr.get(newSupRef)
-                if (snap.exists()) {
-                    val curr = snap.getDouble("currentBalance") ?: 0.0
-                    tr.update(newSupRef, "currentBalance", curr + grandTotal)
-                }
+            .addOnFailureListener { e ->
+                Toast.makeText(this, "Update failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
-        }
-
-        Toast.makeText(this, "Purchase Bill & Stock ID ($newBatchId) Updated!", Toast.LENGTH_SHORT).show()
-        editingPurchaseDocId = ""
-        oldBatchId = ""
-        clearJsonArray(oldCartItemsJson)
-        resetFormForFreshEntry()
-        loadPurchasesForEditFilter()
     }
 }
