@@ -82,7 +82,9 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etCreditAmt: EditText
 
     // EDIT Tab Views
+    private lateinit var etEditSearchFilter: EditText
     private lateinit var spSavedSales: Spinner
+    private lateinit var etEditDate: EditText
     private lateinit var etEditBillNo: EditText
     private lateinit var etEditCustomer: EditText
     private lateinit var etEditItem: EditText
@@ -114,13 +116,16 @@ class SalesActivity : AppCompatActivity() {
         var kgs: Double,
         var rate: Double,
         var amount: Double,
-        var confirmedType: String // CASH / GPAY / CREDIT / SPLIT
+        var confirmedType: String
     )
 
     data class SavedSaleDoc(
         val docId: String,
         val label: String,
+        val dateStr: String,
+        val dateSortMillis: Long,
         val billNo: String,
+        val billNumSort: Int,
         val customerName: String,
         val itemName: String,
         val qualityCategory: String,
@@ -139,7 +144,8 @@ class SalesActivity : AppCompatActivity() {
     private val allBatches = ArrayList<BatchEntry>()
     private val filteredBatches = ArrayList<BatchEntry>()
     private val gridItems = ArrayList<GridSaleItem>()
-    private val savedSalesList = ArrayList<SavedSaleDoc>()
+    private val allSavedSalesList = ArrayList<SavedSaleDoc>()
+    private val filteredSavedSalesList = ArrayList<SavedSaleDoc>()
 
     private val itemOptions = listOf("COCONUT", "Onion", "Potato", "Tomato")
     private val paymentModes = listOf("CASH", "Gpay / UPI", "Credit", "Multiple / Split")
@@ -235,18 +241,43 @@ class SalesActivity : AppCompatActivity() {
         return netKgs + tareKgs
     }
 
+    private fun parseDateToMillis(dateRaw: Any?): Pair<String, Long> {
+        val sdfOut = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+        when (dateRaw) {
+            is Number -> {
+                val serial = dateRaw.toDouble()
+                // Excel serial date support (e.g., 46351 -> dd-MM-yyyy)
+                if (serial in 30000.0..70000.0) {
+                    val millis = ((serial - 25569.0) * 86400.0 * 1000.0).toLong()
+                    return Pair(sdfOut.format(millis), millis)
+                } else if (serial > 100000000000L) {
+                    val millis = serial.toLong()
+                    return Pair(sdfOut.format(millis), millis)
+                }
+            }
+            is String -> {
+                val s = dateRaw.trim()
+                val patterns = listOf("dd-MM-yyyy", "dd-MM-yy", "dd/MM/yyyy", "dd/MM/yy", "yyyy-MM-dd")
+                for (p in patterns) {
+                    try {
+                        val parser = SimpleDateFormat(p, Locale.getDefault())
+                        parser.isLenient = false
+                        val d = parser.parse(s)
+                        if (d != null) return Pair(sdfOut.format(d), d.time)
+                    } catch (_: Exception) {
+                    }
+                }
+                if (s.isNotEmpty()) return Pair(s, 0L)
+            }
+        }
+        return Pair("", 0L)
+    }
+
     private fun resolveBatchSortTime(doc: DocumentSnapshot): Long {
         val ts = doc.getLong("createdAt") ?: doc.getLong("timestamp")
         if (ts != null && ts > 0L) return ts
-        val dStr = (doc.getString("date") ?: doc.getString("purchaseDate") ?: "").trim()
-        if (dStr.isNotEmpty()) {
-            try {
-                val parsed = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).parse(dStr)
-                if (parsed != null) return parsed.time
-            } catch (_: Exception) {
-            }
-        }
-        return 0L
+        val (_, parsedMillis) = parseDateToMillis(doc.get("date") ?: doc.get("purchaseDate"))
+        return parsedMillis
     }
 
     private fun isCashCustomer(): Boolean {
@@ -380,7 +411,7 @@ class SalesActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 itemOptions
             )
-            setSelection(0) // Default COCONUT
+            setSelection(0)
             setBackgroundColor(Color.parseColor("#F8FAFC"))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -470,7 +501,7 @@ class SalesActivity : AppCompatActivity() {
         rowCoconutQuality = addTableFieldRow(entryTable, "Coconut Quality", spCoconutQuality)
 
         tvQualityRangeHint = TextView(this).apply {
-            text = "Quality Range: Big Size (Standard / High Rate)"
+            text = "Quality Range: Big Size"
             textSize = 12f
             setTypeface(null, Typeface.ITALIC)
             setTextColor(Color.parseColor("#37474F"))
@@ -613,7 +644,7 @@ class SalesActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 paymentModes
             )
-            setSelection(0) // Default CASH
+            setSelection(0)
             setBackgroundColor(Color.parseColor("#F8FAFC"))
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -689,7 +720,6 @@ class SalesActivity : AppCompatActivity() {
         splitRow.addView(llCreditInputBox)
         llNewEntryTab.addView(splitRow)
 
-        // Auto-calculate remaining Credit = Total Amount - (Cash + GPay) for Named Customers
         val cashGpayWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -702,7 +732,6 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(cashGpayWatcher)
         etGpayAmt.addTextChangedListener(cashGpayWatcher)
 
-        // SAVE SALE Button -> Triggers WhatsApp Confirmation Dialog
         val btnSaveSale = Button(this).apply {
             text = "SAVE SALE"
             setBackgroundColor(Color.parseColor("#1B5E20"))
@@ -715,7 +744,7 @@ class SalesActivity : AppCompatActivity() {
         llNewEntryTab.addView(btnSaveSale)
 
         // ============================================================
-        // TAB 2: EDIT
+        // TAB 2: EDIT (Sorted Newest -> Oldest by Date & Sales No, filtered by Sales No / Name / Amount / Date)
         // ============================================================
         llEditTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -731,10 +760,37 @@ class SalesActivity : AppCompatActivity() {
         }
         root.addView(llEditTab)
 
+        val editHeaderBanner = TextView(this).apply {
+            text = "Edit Sales (Newest to Oldest | Filter by Sales No, Name, Amount, Date)"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0D47A1"))
+            setBackgroundColor(Color.parseColor("#E3F2FD"))
+            setPadding(10, 8, 10, 8)
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 0, 0, 8)
+            layoutParams = lp
+        }
+        llEditTab.addView(editHeaderBanner)
+
         val editTable = TableLayout(this).apply {
             isStretchAllColumns = true
         }
         llEditTab.addView(editTable)
+
+        etEditSearchFilter = makeInput("Search Sales No / Name / Amount / Date...", InputType.TYPE_CLASS_TEXT).apply {
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    applyEditSalesFilter(s?.toString() ?: "")
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        addTableFieldRow(editTable, "Search Filter", etEditSearchFilter)
 
         spSavedSales = Spinner(this).apply {
             setBackgroundColor(Color.parseColor("#F8FAFC"))
@@ -745,13 +801,16 @@ class SalesActivity : AppCompatActivity() {
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
         }
-        addTableFieldRow(editTable, "Select Sale", spSavedSales)
+        addTableFieldRow(editTable, "Select Entry", spSavedSales)
 
-        etEditBillNo = makeInput("Bill No", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Bill No", etEditBillNo)
+        etEditDate = makeInput("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT)
+        addTableFieldRow(editTable, "Date", etEditDate)
 
-        etEditCustomer = makeInput("Customer Name", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Customer Name", etEditCustomer)
+        etEditBillNo = makeInput("Sales No", InputType.TYPE_CLASS_TEXT)
+        addTableFieldRow(editTable, "Sales No", etEditBillNo)
+
+        etEditCustomer = makeInput("Name", InputType.TYPE_CLASS_TEXT)
+        addTableFieldRow(editTable, "Name", etEditCustomer)
 
         etEditItem = makeInput("Item", InputType.TYPE_CLASS_TEXT)
         addTableFieldRow(editTable, "Item", etEditItem)
@@ -849,7 +908,6 @@ class SalesActivity : AppCompatActivity() {
         val mode = spPaymentMode.selectedItem?.toString() ?: "CASH"
 
         if (cashCust) {
-            // Customer == Cash -> Show ONLY Cash and GPay; HIDE Credit
             llCashInputBox.visibility = View.VISIBLE
             llGpayInputBox.visibility = View.VISIBLE
             llCreditInputBox.visibility = View.GONE
@@ -858,7 +916,6 @@ class SalesActivity : AppCompatActivity() {
             etCreditAmt.setText("0.00")
             isUpdatingPaymentFields = false
         } else {
-            // Named Customer -> Show ALL THREE (Cash, GPay, Credit)
             llCashInputBox.visibility = View.VISIBLE
             llGpayInputBox.visibility = View.VISIBLE
             llCreditInputBox.visibility = View.VISIBLE
@@ -878,7 +935,6 @@ class SalesActivity : AppCompatActivity() {
         val cashVal = etCashAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
         val gpayVal = etGpayAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
 
-        // If both Cash & GPay are 0, full amount goes to Credit; otherwise Total - (Cash + GPay)
         val remainingCredit = if (abs(cashVal) < 0.005 && abs(gpayVal) < 0.005) {
             total
         } else {
@@ -940,7 +996,7 @@ class SalesActivity : AppCompatActivity() {
             allBatches.clear()
             for (doc in snap.documents) {
                 val grossKgs = resolveGrossKgs(doc)
-                if (grossKgs <= 0.0) continue // Hide finished/empty stock batches
+                if (grossKgs <= 0.0) continue
 
                 val itemName = (doc.getString("itemName") ?: doc.getString("name") ?: "COCONUT").trim()
                     .ifEmpty { "COCONUT" }
@@ -969,7 +1025,6 @@ class SalesActivity : AppCompatActivity() {
                     )
                 )
             }
-            // Oldest to Newest ordering
             allBatches.sortBy { it.sortTime }
             filterBatchesForSelectedItem()
         }
@@ -1014,7 +1069,6 @@ class SalesActivity : AppCompatActivity() {
         val selectedItem = spItem.selectedItem?.toString() ?: "COCONUT"
         if (position in filteredBatches.indices) {
             val b = filteredBatches[position]
-            // COCONUT -> KGs stock only; Other items -> Bag stock AND Gross KGs stock
             tvStockAvailableInfo.text = if (selectedItem.equals("COCONUT", ignoreCase = true)) {
                 "Available Stock (${b.displayCode}): ${fmtKgs(b.grossKgs)} KGs"
             } else {
@@ -1206,7 +1260,6 @@ class SalesActivity : AppCompatActivity() {
             etCreditAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
         }
 
-        // If Customer is Cash and user didn't split manually, default full bill to Cash
         val effectiveCash = if (finalCustomerName.equals("Cash", true) && abs(cashPaid) < 0.005 && abs(gpayPaid) < 0.005) {
             totalBillAmt
         } else {
@@ -1221,7 +1274,6 @@ class SalesActivity : AppCompatActivity() {
         val batch: WriteBatch = db.batch()
         val salesCol = db.collection("sales")
 
-        // Save EACH GridView item as a separate individual record under the Customer Name
         itemsSnapshot.forEachIndexed { index, line ->
             val ratio = if (totalBillAmt > 0.0) (line.amount / totalBillAmt) else (1.0 / itemsSnapshot.size)
             val lineCash = effectiveCash * ratio
@@ -1256,7 +1308,6 @@ class SalesActivity : AppCompatActivity() {
             batch.set(docRef, record)
         }
 
-        // Deduct sold KGs from each stock batch
         val kgsByBatch = itemsSnapshot.filter { it.stockId.isNotEmpty() }.groupBy { it.stockId }
         for ((bId, lines) in kgsByBatch) {
             val soldKgs = lines.sumOf { it.kgs }
@@ -1510,7 +1561,6 @@ class SalesActivity : AppCompatActivity() {
             try {
                 startActivity(sendIntent)
             } catch (_: Exception) {
-                // Fallback to WhatsApp Business or chooser if standard WhatsApp is not installed
                 sendIntent.setPackage(null)
                 startActivity(Intent.createChooser(sendIntent, "Send Bill JPG via WhatsApp"))
             }
@@ -1519,30 +1569,43 @@ class SalesActivity : AppCompatActivity() {
         }
     }
 
+    // ============================================================
+    // EDIT TAB: Sorted Newest -> Oldest by Date & Sales No
+    // Display & Filter by Date | Sales No | Name | Amount
+    // ============================================================
     private fun loadSavedSalesForEdit() {
         db.collection("sales").get().addOnSuccessListener { snap ->
-            savedSalesList.clear()
-            val labels = ArrayList<String>()
+            allSavedSalesList.clear()
             for (doc in snap.documents) {
-                val bNo = doc.getString("billNo") ?: ""
-                val cust = doc.getString("customerName") ?: doc.getString("name") ?: ""
-                val item = doc.getString("itemName") ?: "COCONUT"
-                val qual = doc.getString("qualityCategory") ?: "Big Size"
+                val (parsedDateStr, parsedDateMillis) = parseDateToMillis(doc.get("date"))
+                val createdTs = doc.getLong("createdAt") ?: 0L
+                val sortDateMillis = if (parsedDateMillis > 0L) parsedDateMillis else createdTs
+
+                val bNo = (doc.getString("billNo") ?: "").trim()
+                val billDigits = bNo.filter { it.isDigit() }.toIntOrNull() ?: 0
+                val cust = (doc.getString("customerName") ?: doc.getString("name") ?: "").trim()
+                val item = (doc.getString("itemName") ?: "COCONUT").trim()
+                val qual = (doc.getString("qualityCategory") ?: "Big Size").trim()
                 val kgs = safeNum(doc, "qtyKgs", "netKgs")
                 val rate = safeNum(doc, "rate")
                 val amt = safeNum(doc, "grandTotal", "amount")
-                val mode = doc.getString("paymentMode") ?: "CASH"
-                val cPerson = doc.getString("cashPersonName") ?: doc.getString("personName") ?: ""
+                val mode = (doc.getString("paymentMode") ?: "CASH").trim()
+                val cPerson = (doc.getString("cashPersonName") ?: doc.getString("personName") ?: "").trim()
                 val cash = safeNum(doc, "cash")
                 val gpay = safeNum(doc, "gpay")
                 val credit = safeNum(doc, "credit")
 
-                val lbl = "$bNo | $cust | $item ($qual) - Rs.${fmt(amt)}"
-                savedSalesList.add(
+                val dateLabel = parsedDateStr.ifEmpty { "No-Date" }
+                val lbl = "$dateLabel | $bNo | $cust | Rs.${fmt(amt)}"
+
+                allSavedSalesList.add(
                     SavedSaleDoc(
                         docId = doc.id,
                         label = lbl,
+                        dateStr = parsedDateStr,
+                        dateSortMillis = sortDateMillis,
                         billNo = bNo,
+                        billNumSort = billDigits,
                         customerName = cust,
                         itemName = item,
                         qualityCategory = qual,
@@ -1556,22 +1619,66 @@ class SalesActivity : AppCompatActivity() {
                         credit = credit
                     )
                 )
-                labels.add(lbl)
             }
-            spSavedSales.adapter = ArrayAdapter(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                labels
+
+            // Sort Newest to Oldest: first by Date descending, then by Sales No descending
+            allSavedSalesList.sortWith(
+                compareByDescending<SavedSaleDoc> { it.dateSortMillis }
+                    .thenByDescending { it.billNumSort }
+                    .thenByDescending { it.billNo }
             )
-            if (savedSalesList.isNotEmpty()) {
-                populateEditSaleFields(0)
+
+            applyEditSalesFilter(etEditSearchFilter.text.toString())
+        }
+    }
+
+    private fun applyEditSalesFilter(queryRaw: String) {
+        val q = queryRaw.trim().lowercase(Locale.getDefault())
+        filteredSavedSalesList.clear()
+        val labels = ArrayList<String>()
+
+        for (item in allSavedSalesList) {
+            val matches = q.isEmpty() ||
+                item.billNo.lowercase(Locale.getDefault()).contains(q) ||
+                item.customerName.lowercase(Locale.getDefault()).contains(q) ||
+                fmt(item.amount).contains(q) ||
+                item.amount.toLong().toString().contains(q) ||
+                item.dateStr.lowercase(Locale.getDefault()).contains(q)
+
+            if (matches) {
+                filteredSavedSalesList.add(item)
+                labels.add(item.label)
             }
+        }
+
+        spSavedSales.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            labels
+        )
+
+        if (filteredSavedSalesList.isNotEmpty()) {
+            populateEditSaleFields(0)
+        } else {
+            etEditDate.setText("")
+            etEditBillNo.setText("")
+            etEditCustomer.setText("")
+            etEditItem.setText("")
+            etEditQuality.setText("")
+            etEditKgs.setText("")
+            etEditRate.setText("")
+            etEditAmount.setText("")
+            etEditCashPerson.setText("")
+            etEditCash.setText("")
+            etEditGpay.setText("")
+            etEditCredit.setText("")
         }
     }
 
     private fun populateEditSaleFields(position: Int) {
-        if (position !in savedSalesList.indices) return
-        val s = savedSalesList[position]
+        if (position !in filteredSavedSalesList.indices) return
+        val s = filteredSavedSalesList[position]
+        etEditDate.setText(s.dateStr)
         etEditBillNo.setText(s.billNo)
         etEditCustomer.setText(s.customerName)
         etEditItem.setText(s.itemName)
@@ -1589,11 +1696,12 @@ class SalesActivity : AppCompatActivity() {
 
     private fun updateSavedSaleInFirestore() {
         val pos = spSavedSales.selectedItemPosition
-        if (pos !in savedSalesList.indices) {
+        if (pos !in filteredSavedSalesList.indices) {
             Toast.makeText(this, "No sale selected to update", Toast.LENGTH_SHORT).show()
             return
         }
-        val target = savedSalesList[pos]
+        val target = filteredSavedSalesList[pos]
+        val dateVal = etEditDate.text.toString().trim()
         val cust = etEditCustomer.text.toString().trim()
         val item = etEditItem.text.toString().trim().ifEmpty { "COCONUT" }
         val qual = etEditQuality.text.toString().trim().ifEmpty { "Big Size" }
@@ -1607,6 +1715,7 @@ class SalesActivity : AppCompatActivity() {
         val credit = etEditCredit.text.toString().trim().toDoubleOrNull() ?: 0.0
 
         val updates = mapOf<String, Any>(
+            "date" to dateVal,
             "billNo" to etEditBillNo.text.toString().trim(),
             "customerName" to cust,
             "name" to cust,
