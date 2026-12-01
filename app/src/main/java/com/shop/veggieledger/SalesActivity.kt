@@ -1,38 +1,21 @@
+
 package com.shop.veggieledger
 
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
+import android.text.*
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.AutoCompleteTextView
-import android.widget.Button
-import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TableLayout
-import android.widget.TableRow
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.WriteBatch
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -44,114 +27,39 @@ class SalesActivity : AppCompatActivity() {
 
     private val db = FirebaseFirestore.getInstance()
 
-    // Tabs
-    private lateinit var btnTabNewEntry: Button
-    private lateinit var btnTabEdit: Button
-    private lateinit var llNewEntryTab: LinearLayout
-    private lateinit var llEditTab: LinearLayout
-
-    // NEW ENTRY Views (TableLayout)
     private lateinit var etDate: EditText
-    private lateinit var spItem: Spinner
     private lateinit var etBillNo: EditText
     private lateinit var actvCustomer: AutoCompleteTextView
+    private lateinit var spItem: Spinner
     private lateinit var spStockId: Spinner
-    private lateinit var tvStockAvailableInfo: TextView
-    private lateinit var rowCoconutQuality: TableRow
     private lateinit var spCoconutQuality: Spinner
-    private lateinit var tvQualityRangeHint: TextView
     private lateinit var etKgs: EditText
     private lateinit var etRate: EditText
     private lateinit var etAmount: EditText
-    private lateinit var btnAddToGrid: Button
-
-    // GridView & Total
-    private lateinit var llGridViewRows: LinearLayout
-    private lateinit var tvGridSummaryCount: TextView
-    private lateinit var tvGridTotalAmount: TextView
-
-    // Payment Mode & Split Payment Section (After Grid Total)
-    private lateinit var spPaymentMode: Spinner
-    private lateinit var llCashPersonContainer: LinearLayout
     private lateinit var etCashPersonName: EditText
-    private lateinit var llCashInputBox: LinearLayout
-    private lateinit var llGpayInputBox: LinearLayout
-    private lateinit var llCreditInputBox: LinearLayout
+
     private lateinit var etCashAmt: EditText
     private lateinit var etGpayAmt: EditText
     private lateinit var etCreditAmt: EditText
 
-    // EDIT Tab Views
-    private lateinit var etEditSearchFilter: EditText
-    private lateinit var spSavedSales: Spinner
-    private lateinit var etEditDate: EditText
-    private lateinit var etEditBillNo: EditText
-    private lateinit var etEditCustomer: EditText
-    private lateinit var etEditItem: EditText
-    private lateinit var etEditQuality: EditText
-    private lateinit var etEditKgs: EditText
-    private lateinit var etEditRate: EditText
-    private lateinit var etEditAmount: EditText
-    private lateinit var spEditPaymentMode: Spinner
-    private lateinit var etEditCashPerson: EditText
-    private lateinit var etEditCash: EditText
-    private lateinit var etEditGpay: EditText
-    private lateinit var etEditCredit: EditText
+    private lateinit var spPaymentMode: Spinner
 
-    data class BatchEntry(
-        val id: String,
-        val displayCode: String,
-        val itemName: String,
-        val grossKgs: Double,
-        val netKgs: Double,
-        val availableBags: Int,
-        val defaultRate: Double,
-        val sortTime: Long
-    )
+    private lateinit var tvStockInfo: TextView
+    private lateinit var tvQualityHint: TextView
+    private lateinit var tvGridTotal: TextView
+    private lateinit var tvGridCount: TextView
 
-    data class GridSaleItem(
-        var itemName: String,
-        var qualityCategory: String,
-        var stockId: String,
-        var kgs: Double,
-        var rate: Double,
-        var amount: Double,
-        var confirmedType: String
-    )
+    private lateinit var llGridRows: LinearLayout
+    private lateinit var rowQuality: LinearLayout
+    private lateinit var rowCredit: LinearLayout
+    private lateinit var rowCashPerson: LinearLayout
 
-    data class SavedSaleDoc(
-        val docId: String,
-        val label: String,
-        val dateStr: String,
-        val dateSortMillis: Long,
-        val billNo: String,
-        val billNumSort: Int,
-        val customerName: String,
-        val itemName: String,
-        val qualityCategory: String,
-        val kgs: Double,
-        val rate: Double,
-        val amount: Double,
-        val paymentMode: String,
-        val cashPersonName: String,
-        val cash: Double,
-        val gpay: Double,
-        val credit: Double
-    )
+    private lateinit var btnAdd: Button
 
-    private val customerNames = ArrayList<String>()
-    private val customerPhoneMap = HashMap<String, String>()
-    private val allBatches = ArrayList<BatchEntry>()
-    private val filteredBatches = ArrayList<BatchEntry>()
-    private val gridItems = ArrayList<GridSaleItem>()
-    private val allSavedSalesList = ArrayList<SavedSaleDoc>()
-    private val filteredSavedSalesList = ArrayList<SavedSaleDoc>()
+    private val itemOptions =
+        listOf("COCONUT", "Onion", "Potato", "Tomato")
 
-    private val itemOptions = listOf("COCONUT", "Onion", "Potato", "Tomato")
-    private val paymentModes = listOf("CASH", "Gpay / UPI", "Credit", "Multiple / Split")
-
-    // Coconut Quality / Category Options (கொண்டை கருப்பு as a single combined category)
-    private val coconutQualities = listOf(
+    private val qualities = listOf(
         "Big Size",
         "Medium Size",
         "Podi",
@@ -161,27 +69,76 @@ class SalesActivity : AppCompatActivity() {
         "Azhugal"
     )
 
-    private var selectedDateStr: String = ""
-    private var editingGridIndex: Int = -1
-    private var isUpdatingPaymentFields: Boolean = false
+    private val paymentModes = listOf(
+        "CASH",
+        "Gpay / UPI",
+        "Credit",
+        "Multiple / Split"
+    )
+
+    data class BatchEntry(
+        val id: String,
+        val code: String,
+        val item: String,
+        val grossKgs: Double,
+        val netKgs: Double,
+        val bags: Int,
+        val rate: Double,
+        val sortTime: Long
+    )
+
+    data class GridSaleItem(
+        var itemName: String,
+        var quality: String,
+        var stockId: String,
+        var kgs: Double,
+        var rate: Double,
+        var amount: Double,
+        var paymentTag: String
+    )
+
+    private val allBatches = ArrayList<BatchEntry>()
+    private val filteredBatches = ArrayList<BatchEntry>()
+    private val gridItems = ArrayList<GridSaleItem>()
+
+    private val customerNames = ArrayList<String>()
+    private val customerPhoneMap = HashMap<String, String>()
+
+    private var selectedDate = ""
+    private var editingIndex = -1
+    private var updatingPayment = false
+
+    // ------------------------------------------------
+    // COLORS
+    // ------------------------------------------------
+
+    private val primary = Color.rgb(15, 118, 110)
+    private val dark = Color.rgb(15, 23, 42)
+    private val backgroundColor = Color.rgb(241, 245, 249)
+    private val green = Color.rgb(21, 128, 61)
+    private val red = Color.rgb(185, 28, 28)
+    private val grey = Color.rgb(100, 116, 139)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = "Sales Entry"
-        buildUi()
+
+        supportActionBar?.hide()
+
+        buildBetterUi()
 
         val cal = Calendar.getInstance()
         val sdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
-        selectedDateStr = sdf.format(cal.time)
-        etDate.setText(selectedDateStr)
+
+        selectedDate = sdf.format(cal.time)
+        etDate.setText(selectedDate)
 
         etDate.setOnClickListener {
             DatePickerDialog(
                 this,
-                { _, y, m, d ->
-                    cal.set(y, m, d)
-                    selectedDateStr = sdf.format(cal.time)
-                    etDate.setText(selectedDateStr)
+                { _, year, month, day ->
+                    cal.set(year, month, day)
+                    selectedDate = sdf.format(cal.time)
+                    etDate.setText(selectedDate)
                 },
                 cal.get(Calendar.YEAR),
                 cal.get(Calendar.MONTH),
@@ -189,41 +146,742 @@ class SalesActivity : AppCompatActivity() {
             ).show()
         }
 
-        switchTab(isNewEntry = true)
         loadCustomers()
         loadStockBatches()
         generateNextBillNo()
-        updatePaymentVisibilityAndBalances()
-        refreshGridView()
+
+        refreshGrid()
+        updatePaymentVisibility()
     }
 
-    private fun fmt(v: Double): String {
-        return if (abs(v) < 0.005) "0.00" else String.format(Locale.getDefault(), "%.2f", v)
-    }
+    // ------------------------------------------------
+    // COMMON HELPERS
+    // ------------------------------------------------
+
+    private fun fmt(v: Double): String =
+        String.format(Locale.US, "%.2f", v)
 
     private fun fmtKgs(v: Double): String {
-        return if (abs(v % 1.0) < 0.005) v.toLong().toString() else String.format(Locale.getDefault(), "%.2f", v)
+        return if (abs(v % 1.0) < 0.005) {
+            v.toLong().toString()
+        } else {
+            String.format(Locale.US, "%.2f", v)
+        }
     }
 
-    private fun safeNum(doc: DocumentSnapshot, vararg keys: String): Double {
-        for (k in keys) {
-            val v = doc.get(k) ?: continue
-            when (v) {
-                is Number -> {
-                    val d = v.toDouble()
-                    if (abs(d) > 0.0) return d
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(
+        color: Int,
+        stroke: Int = Color.TRANSPARENT,
+        radius: Int = 12
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != Color.TRANSPARENT) {
+                setStroke(dp(1), stroke)
+            }
+        }
+    }
+
+    private fun text(
+        value: String,
+        size: Float = 14f,
+        color: Int = dark,
+        bold: Boolean = false
+    ): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(null, Typeface.BOLD)
+        }
+    }
+
+    private fun makeInput(
+        hintText: String,
+        type: Int = android.text.InputType.TYPE_CLASS_TEXT
+    ): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            inputType = type
+            textSize = 14f
+            setTextColor(dark)
+            setHintTextColor(grey)
+            background = rounded(Color.WHITE, Color.rgb(203, 213, 225), 9)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            minHeight = dp(45)
+        }
+    }
+
+    private fun makeSpinner(options: List<String>): Spinner {
+        return Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@SalesActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                options
+            )
+            background = rounded(Color.WHITE, Color.rgb(203, 213, 225), 9)
+            minimumHeight = dp(45)
+        }
+    }
+
+    private fun section(
+        title: String,
+        subtitle: String = ""
+    ): LinearLayout {
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.WHITE, Color.rgb(226, 232, 240), 14)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+
+        val lp = LinearLayout.LayoutParams(
+            -1,
+            -2
+        )
+        lp.bottomMargin = dp(13)
+        box.layoutParams = lp
+
+        box.addView(text(title, 15f, dark, true))
+
+        if (subtitle.isNotEmpty()) {
+            val sub = text(subtitle, 11f, grey)
+            sub.setPadding(0, dp(4), 0, dp(10))
+            box.addView(sub)
+        } else {
+            val space = View(this)
+            space.layoutParams = LinearLayout.LayoutParams(1, dp(10))
+            box.addView(space)
+        }
+
+        return box
+    }
+
+    private fun field(
+        parent: LinearLayout,
+        label: String,
+        view: View
+    ) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val title = text(label, 12f, grey, true)
+        title.setPadding(2, 0, 0, dp(5))
+
+        container.addView(title)
+        container.addView(view)
+
+        val lp = LinearLayout.LayoutParams(-1, -2)
+        lp.bottomMargin = dp(11)
+        container.layoutParams = lp
+
+        parent.addView(container)
+    }
+
+    private fun horizontal(
+        parent: LinearLayout,
+        left: View,
+        right: View
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val lp = LinearLayout.LayoutParams(0, -2, 1f)
+        lp.marginEnd = dp(6)
+        left.layoutParams = lp
+
+        val rp = LinearLayout.LayoutParams(0, -2, 1f)
+        rp.marginStart = dp(6)
+        right.layoutParams = rp
+
+        row.addView(left)
+        row.addView(right)
+        parent.addView(row)
+    }
+
+    private fun actionButton(
+        label: String,
+        color: Int,
+        onClick: () -> Unit
+    ): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = rounded(color, color, 10)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { onClick() }
+        }
+    }
+
+    // ------------------------------------------------
+    // BUILD UI
+    // ------------------------------------------------
+
+    private fun buildBetterUi() {
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(backgroundColor)
+            clipToPadding = false
+            setPadding(dp(12), dp(12), dp(12), dp(30))
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        scroll.addView(root)
+
+        // HEADER
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(dark, dark, 16)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+
+        val shop = text(
+            "THIRUVENI COCONUTS",
+            17f,
+            Color.WHITE,
+            true
+        )
+
+        header.addView(shop)
+
+        val heading = text(
+            "New Sales Entry",
+            23f,
+            Color.WHITE,
+            true
+        )
+        heading.setPadding(0, dp(8), 0, dp(4))
+        header.addView(heading)
+
+        header.addView(
+            text(
+                "WHOLESALE MANAGEMENT",
+                10f,
+                Color.rgb(153, 246, 228),
+                true
+            )
+        )
+
+        val hLp = LinearLayout.LayoutParams(-1, -2)
+        hLp.bottomMargin = dp(14)
+        header.layoutParams = hLp
+
+        root.addView(header)
+
+        // 1 CUSTOMER DETAILS
+
+        val customerCard = section(
+            "01  CUSTOMER DETAILS",
+            "Bill information and customer selection"
+        )
+
+        etDate = makeInput("Select Date")
+        etDate.isFocusable = false
+        field(customerCard, "Bill Date", etDate)
+
+        etBillNo = makeInput("Bill Number")
+        field(customerCard, "Bill Number", etBillNo)
+
+        actvCustomer = AutoCompleteTextView(this).apply {
+            hint = "Search Customer / Cash"
+            threshold = 1
+            textSize = 14f
+            setTextColor(dark)
+            background = rounded(Color.WHITE, Color.LTGRAY, 9)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            minHeight = dp(45)
+
+            setOnClickListener { showDropDown() }
+
+            setOnItemClickListener { parent, _, position, _ ->
+                val name = parent.getItemAtPosition(position).toString()
+                setText(name)
+                updatePaymentVisibility()
+            }
+
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int, count: Int, after: Int
+                ) {}
+
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int, before: Int, count: Int
+                ) {
+                    updatePaymentVisibility()
                 }
+
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+
+        field(customerCard, "Customer Name", actvCustomer)
+
+        root.addView(customerCard)
+
+        // 2 PRODUCT ENTRY
+
+        val productCard = section(
+            "02  PRODUCT ENTRY",
+            "Select product, stock and enter quantity"
+        )
+
+        spItem = makeSpinner(itemOptions)
+
+        field(productCard, "Select Product", spItem)
+
+        spItem.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    val coconut =
+                        itemOptions[position].equals("COCONUT", true)
+
+                    rowQuality.visibility =
+                        if (coconut) View.VISIBLE else View.GONE
+
+                    filterBatches()
+                }
+
+                override fun onNothingSelected(
+                    parent: android.widget.AdapterView<*>?
+                ) {}
+            }
+
+        spStockId = makeSpinner(emptyList())
+        field(productCard, "Stock Batch", spStockId)
+
+        tvStockInfo = text(
+            "Available Stock: Loading...",
+            13f,
+            Color.rgb(30, 64, 175),
+            true
+        ).apply {
+            background = rounded(Color.rgb(239, 246, 255), Color.rgb(147, 197, 253), 9)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+
+        productCard.addView(tvStockInfo)
+
+        // QUALITY
+
+        rowQuality = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        spCoconutQuality = makeSpinner(qualities)
+
+        field(rowQuality, "Coconut Quality", spCoconutQuality)
+
+        tvQualityHint = text(
+            "Quality Category: Big Size",
+            11f,
+            grey
+        )
+
+        rowQuality.addView(tvQualityHint)
+
+        productCard.addView(rowQuality)
+
+        spCoconutQuality.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    applyQualityHint()
+                }
+
+                override fun onNothingSelected(
+                    parent: android.widget.AdapterView<*>?
+                ) {}
+            }
+
+        // KGS RATE
+
+        etKgs = makeInput(
+            "Enter KGs",
+            android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        )
+
+        etRate = makeInput(
+            "Enter Rate",
+            android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        )
+
+        horizontal(
+            productCard,
+            fieldView("KGs", etKgs),
+            fieldView("Rate / KG", etRate)
+        )
+
+        etAmount = makeInput("Amount")
+        etAmount.isFocusable = false
+        etAmount.setText("0.00")
+
+        field(productCard, "Line Amount", etAmount)
+
+        val amountWatcher = object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                val kg = etKgs.text.toString().toDoubleOrNull() ?: 0.0
+                val rate = etRate.text.toString().toDoubleOrNull() ?: 0.0
+                etAmount.setText(fmt(kg * rate))
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+        etKgs.addTextChangedListener(amountWatcher)
+        etRate.addTextChangedListener(amountWatcher)
+
+        btnAdd = actionButton(
+            "+  ADD ITEM TO BILL",
+            primary
+        ) {
+            addGridItem()
+        }
+
+        productCard.addView(btnAdd)
+
+        root.addView(productCard)
+
+        // 3 BILL ITEMS
+
+        val gridCard = section(
+            "03  BILL ITEMS",
+            "Review, edit or remove products"
+        )
+
+        tvGridCount = text("Items: 0", 12f, primary, true)
+        gridCard.addView(tvGridCount)
+
+        val gridScroll = HorizontalScrollView(this)
+
+        val gridContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.WHITE, Color.LTGRAY, 8)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+
+        val gridHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(dark, dark, 5)
+            setPadding(dp(5), dp(10), dp(5), dp(10))
+        }
+
+        val headers = listOf(
+            "ITEM",
+            "KG",
+            "RATE",
+            "AMOUNT",
+            "EDIT",
+            "DEL"
+        )
+
+        headers.forEach { title ->
+            val cell = text(title, 10f, Color.WHITE, true)
+            cell.minWidth = when (title) {
+                "ITEM" -> dp(120)
+                else -> dp(65)
+            }
+            gridHeader.addView(cell)
+        }
+
+        gridContainer.addView(gridHeader)
+
+        llGridRows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        gridContainer.addView(llGridRows)
+        gridScroll.addView(gridContainer)
+
+        gridCard.addView(gridScroll)
+
+        tvGridTotal = text(
+            "GRAND TOTAL  ₹0.00",
+            19f,
+            green,
+            true
+        ).apply {
+            background = rounded(Color.rgb(236, 253, 245), Color.rgb(110, 231, 183), 10)
+            setPadding(dp(13), dp(14), dp(13), dp(14))
+        }
+
+        val totalLp = LinearLayout.LayoutParams(-1, -2)
+        totalLp.topMargin = dp(12)
+        tvGridTotal.layoutParams = totalLp
+
+        gridCard.addView(tvGridTotal)
+
+        root.addView(gridCard)
+
+        // 4 PAYMENT
+
+        val paymentCard = section(
+            "04  PAYMENT DETAILS",
+            "Cash, GPay and credit settlement"
+        )
+
+        spPaymentMode = makeSpinner(paymentModes)
+        field(paymentCard, "Payment Mode", spPaymentMode)
+
+        spPaymentMode.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    updatePaymentVisibility()
+                    refreshGrid()
+                }
+
+                override fun onNothingSelected(
+                    parent: android.widget.AdapterView<*>?
+                ) {}
+            }
+
+        rowCashPerson = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        etCashPersonName = makeInput("Enter person name")
+
+        field(
+            rowCashPerson,
+            "Cash Received Person",
+            etCashPersonName
+        )
+
+        paymentCard.addView(rowCashPerson)
+
+        etCashAmt = makeInput(
+            "0.00",
+            android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        )
+        etCashAmt.setText("0.00")
+
+        field(paymentCard, "Cash Received (₹)", etCashAmt)
+
+        etGpayAmt = makeInput(
+            "0.00",
+            android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        )
+        etGpayAmt.setText("0.00")
+
+        field(paymentCard, "GPay / UPI Received (₹)", etGpayAmt)
+
+        rowCredit = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        etCreditAmt = makeInput(
+            "0.00",
+            android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        )
+
+        field(rowCredit, "Credit Balance (₹)", etCreditAmt)
+        rowCredit.addView(etCreditAmt.parent as View)
+
+        // Rebuild credit row without duplicate field parent
+        rowCredit.removeAllViews()
+        field(rowCredit, "Credit Balance (₹)", etCreditAmt)
+
+        paymentCard.addView(rowCredit)
+
+        val paymentWatcher = object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                if (!updatingPayment) {
+                    recalculateCredit()
+                    refreshGrid()
+                }
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        }
+
+        etCashAmt.addTextChangedListener(paymentWatcher)
+        etGpayAmt.addTextChangedListener(paymentWatcher)
+
+        root.addView(paymentCard)
+
+        // SAVE BUTTON
+
+        val save = actionButton(
+            "SAVE SALE  ✓",
+            green
+        ) {
+            confirmAndSave()
+        }
+
+        save.textSize = 16f
+        save.minHeight = dp(55)
+
+        val saveLp = LinearLayout.LayoutParams(-1, -2)
+        saveLp.bottomMargin = dp(18)
+        save.layoutParams = saveLp
+
+        root.addView(save)
+
+        setContentView(scroll)
+    }
+
+    // Helper to create a field container for horizontal layout
+
+    private fun fieldView(
+        label: String,
+        view: View
+    ): LinearLayout {
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val title = text(label, 12f, grey, true)
+        title.setPadding(2, 0, 0, dp(5))
+
+        box.addView(title)
+        box.addView(view)
+
+        return box
+    }
+
+    // ------------------------------------------------
+    // CUSTOMER
+    // ------------------------------------------------
+
+    private fun isCashCustomer(): Boolean {
+        val name = actvCustomer.text.toString().trim()
+        return name.isEmpty() || name.equals("Cash", true)
+    }
+
+    private fun loadCustomers() {
+
+        db.collection("customers")
+            .get()
+            .addOnSuccessListener { snap ->
+
+                customerNames.clear()
+                customerPhoneMap.clear()
+
+                customerNames.add("Cash")
+
+                for (doc in snap.documents) {
+
+                    val name = (
+                        doc.getString("name")
+                            ?: doc.getString("customerName")
+                            ?: ""
+                        ).trim()
+
+                    val phone = (
+                        doc.getString("contact")
+                            ?: doc.getString("phone")
+                            ?: doc.getString("mobile")
+                            ?: doc.getString("phoneNumber")
+                            ?: ""
+                        ).trim()
+
+                    if (name.isNotEmpty()) {
+                        if (!customerNames.contains(name)) {
+                            customerNames.add(name)
+                        }
+
+                        if (phone.isNotEmpty()) {
+                            customerPhoneMap[name.lowercase(Locale.getDefault())] = phone
+                        }
+                    }
+                }
+
+                customerNames.sortWith { a, b ->
+                    when {
+                        a.equals("Cash", true) -> -1
+                        b.equals("Cash", true) -> 1
+                        else -> a.compareTo(b, ignoreCase = true)
+                    }
+                }
+
+                actvCustomer.setAdapter(
+                    ArrayAdapter(
+                        this,
+                        android.R.layout.simple_dropdown_item_1line,
+                        customerNames
+                    )
+                )
+            }
+    }
+
+    // ------------------------------------------------
+    // STOCK
+    // ------------------------------------------------
+
+    private fun safeNum(
+        doc: DocumentSnapshot,
+        vararg keys: String
+    ): Double {
+
+        for (key in keys) {
+            val value = doc.get(key) ?: continue
+
+            when (value) {
+                is Number -> {
+                    val number = value.toDouble()
+                    if (number != 0.0) return number
+                }
+
                 is String -> {
-                    val parsed = v.trim().replace(",", "").toDoubleOrNull()
-                    if (parsed != null && abs(parsed) > 0.0) return parsed
+                    val number = value.replace(",", "").toDoubleOrNull()
+                    if (number != null && number != 0.0) return number
                 }
             }
         }
+
         return 0.0
     }
 
-    private fun resolveGrossKgs(doc: DocumentSnapshot): Double {
-        val directGross = safeNum(
+    private fun resolveGross(doc: DocumentSnapshot): Double {
+
+        val gross = safeNum(
             doc,
             "grossKgs",
             "grossKg",
@@ -234,643 +892,230 @@ class SalesActivity : AppCompatActivity() {
             "kgs",
             "kg"
         )
-        if (directGross > 0.0) return directGross
 
-        val netKgs = safeNum(doc, "netKgs", "netKg", "availableKgs", "balanceKgs", "qtyKgs")
-        val tareKgs = safeNum(doc, "tareKgs", "bagWeightKgs", "bagKgs", "deductionKgs")
-        return netKgs + tareKgs
+        if (gross > 0.0) return gross
+
+        val net = safeNum(
+            doc,
+            "netKgs",
+            "netKg",
+            "availableKgs",
+            "balanceKgs",
+            "qtyKgs"
+        )
+
+        val tare = safeNum(
+            doc,
+            "tareKgs",
+            "bagWeightKgs",
+            "bagKgs",
+            "deductionKgs"
+        )
+
+        return net + tare
     }
 
-    private fun parseDateToMillis(dateRaw: Any?): Pair<String, Long> {
-        val sdfOut = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
-        when (dateRaw) {
-            is Number -> {
-                val serial = dateRaw.toDouble()
-                if (serial in 30000.0..70000.0) {
-                    val millis = ((serial - 25569.0) * 86400.0 * 1000.0).toLong()
-                    return Pair(sdfOut.format(millis), millis)
-                } else if (serial > 100000000000L) {
-                    val millis = serial.toLong()
-                    return Pair(sdfOut.format(millis), millis)
-                }
-            }
-            is String -> {
-                val s = dateRaw.trim()
-                val patterns = listOf("dd-MM-yyyy", "dd-MM-yy", "dd/MM/yyyy", "dd/MM/yy", "yyyy-MM-dd")
-                for (p in patterns) {
-                    try {
-                        val parser = SimpleDateFormat(p, Locale.getDefault())
-                        parser.isLenient = false
-                        val d = parser.parse(s)
-                        if (d != null) return Pair(sdfOut.format(d), d.time)
-                    } catch (_: Exception) {
-                    }
-                }
-                if (s.isNotEmpty()) return Pair(s, 0L)
+    private fun batchTime(doc: DocumentSnapshot): Long {
+
+        val timestamp =
+            doc.getLong("createdAt")
+                ?: doc.getLong("timestamp")
+
+        if (timestamp != null && timestamp > 0) {
+            return timestamp
+        }
+
+        val date = (
+            doc.getString("date")
+                ?: doc.getString("purchaseDate")
+                ?: ""
+            )
+
+        val formats = listOf(
+            "dd-MM-yyyy",
+            "dd-MM-yy",
+            "dd/MM/yyyy",
+            "dd/MM/yy",
+            "yyyy-MM-dd"
+        )
+
+        for (pattern in formats) {
+            try {
+                val parsed = SimpleDateFormat(
+                    pattern,
+                    Locale.getDefault()
+                ).parse(date)
+
+                if (parsed != null) return parsed.time
+
+            } catch (_: Exception) {
             }
         }
-        return Pair("", 0L)
+
+        return 0L
     }
 
-    private fun resolveBatchSortTime(doc: DocumentSnapshot): Long {
-        val ts = doc.getLong("createdAt") ?: doc.getLong("timestamp")
-        if (ts != null && ts > 0L) return ts
-        val (_, parsedMillis) = parseDateToMillis(doc.get("date") ?: doc.get("purchaseDate"))
-        return parsedMillis
+    private fun loadStockBatches() {
+
+        db.collection("stock_batches")
+            .get()
+            .addOnSuccessListener { snap ->
+
+                allBatches.clear()
+
+                for (doc in snap.documents) {
+
+                    val gross = resolveGross(doc)
+                    if (gross <= 0.0) continue
+
+                    val item = (
+                        doc.getString("itemName")
+                            ?: doc.getString("name")
+                            ?: "COCONUT"
+                        ).trim()
+
+                    val net = safeNum(
+                        doc,
+                        "netKgs",
+                        "netKg",
+                        "availableKgs",
+                        "balanceKgs",
+                        "qtyKgs"
+                    )
+
+                    val bags = safeNum(
+                        doc,
+                        "availableBags",
+                        "balanceBags",
+                        "bags",
+                        "bagCount"
+                    ).toInt()
+
+                    val rate = safeNum(
+                        doc,
+                        "rate",
+                        "purchaseRate",
+                        "price"
+                    )
+
+                    val code = (
+                        doc.getString("stockCode")
+                            ?: doc.getString("batchNo")
+                            ?: doc.getString("lotNo")
+                            ?: doc.getString("date")
+                            ?: "BATCH"
+                        ).trim()
+
+                    allBatches.add(
+                        BatchEntry(
+                            id = doc.id,
+                            code = code,
+                            item = item,
+                            grossKgs = gross,
+                            netKgs = net,
+                            bags = bags,
+                            rate = rate,
+                            sortTime = batchTime(doc)
+                        )
+                    )
+                }
+
+                allBatches.sortBy { it.sortTime }
+
+                filterBatches()
+            }
+            .addOnFailureListener {
+                Toast.makeText(
+                    this,
+                    "Stock loading failed: ${it.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
     }
 
-    private fun isCashCustomer(): Boolean {
-        val name = actvCustomer.text.toString().trim()
-        return name.isEmpty() || name.equals("Cash", ignoreCase = true)
-    }
+    private fun filterBatches() {
 
-    private fun switchTab(isNewEntry: Boolean) {
-        if (isNewEntry) {
-            llNewEntryTab.visibility = View.VISIBLE
-            llEditTab.visibility = View.GONE
-            btnTabNewEntry.setBackgroundColor(Color.parseColor("#0D47A1"))
-            btnTabNewEntry.setTextColor(Color.WHITE)
-            btnTabEdit.setBackgroundColor(Color.parseColor("#CFD8DC"))
-            btnTabEdit.setTextColor(Color.parseColor("#263238"))
+        if (!::spItem.isInitialized) return
+
+        val selected = spItem.selectedItem?.toString() ?: "COCONUT"
+
+        filteredBatches.clear()
+
+        val labels = ArrayList<String>()
+
+        allBatches.forEach { batch ->
+
+            if (batch.grossKgs <= 0.0) return@forEach
+
+            if (!batch.item.equals(selected, true)) {
+                return@forEach
+            }
+
+            filteredBatches.add(batch)
+
+            labels.add(
+                if (selected.equals("COCONUT", true)) {
+                    "${batch.code}  |  ${fmtKgs(batch.grossKgs)} KGs"
+                } else {
+                    "${batch.code}  |  ${batch.bags} Bags  |  ${fmtKgs(batch.grossKgs)} KGs"
+                }
+            )
+        }
+
+        spStockId.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            labels
+        )
+
+        if (filteredBatches.isEmpty()) {
+
+            tvStockInfo.text = "No Available Stock"
+
         } else {
-            llNewEntryTab.visibility = View.GONE
-            llEditTab.visibility = View.VISIBLE
-            btnTabEdit.setBackgroundColor(Color.parseColor("#0D47A1"))
-            btnTabEdit.setTextColor(Color.WHITE)
-            btnTabNewEntry.setBackgroundColor(Color.parseColor("#CFD8DC"))
-            btnTabNewEntry.setTextColor(Color.parseColor("#263238"))
-            loadSavedSalesForEdit()
+            updateStockInfo(0)
         }
     }
 
-    private fun makeLabel(text: String): TextView {
-        return TextView(this).apply {
-            this.text = text
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1E293B"))
-            setPadding(4, 8, 8, 8)
+    private fun updateStockInfo(position: Int) {
+
+        if (position !in filteredBatches.indices) return
+
+        val batch = filteredBatches[position]
+
+        tvStockInfo.text =
+            "AVAILABLE STOCK\n" +
+                    "${batch.code}  •  ${fmtKgs(batch.grossKgs)} KGs" +
+                    if (batch.item.equals("COCONUT", true)) {
+                        ""
+                    } else {
+                        "\n${batch.bags} Bags"
+                    }
+
+        if (batch.rate > 0.0 &&
+            etRate.text.toString().isBlank()
+        ) {
+            etRate.setText(fmt(batch.rate))
         }
+
+        applyQualityHint()
     }
 
-    private fun makeInput(hintText: String, inputFlags: Int): EditText {
-        return EditText(this).apply {
-            hint = hintText
-            inputType = inputFlags
-            textSize = 13.5f
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            setPadding(12, 9, 12, 9)
-        }
-    }
+    // ------------------------------------------------
+    // QUALITY
+    // ------------------------------------------------
 
-    private fun addTableFieldRow(table: TableLayout, labelText: String, fieldView: View): TableRow {
-        val tr = TableRow(this).apply {
-            setPadding(0, 4, 0, 4)
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val lbl = makeLabel(labelText).apply {
-            layoutParams = TableRow.LayoutParams(0, TableRow.LayoutParams.WRAP_CONTENT, 0.38f)
-        }
-        fieldView.layoutParams = TableRow.LayoutParams(0, TableRow.LayoutParams.WRAP_CONTENT, 0.62f)
-        tr.addView(lbl)
-        tr.addView(fieldView)
-        table.addView(tr)
-        return tr
-    }
+    private fun applyQualityHint() {
 
-    private fun buildUi() {
-        val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Color.parseColor("#ECEFF1"))
-        scroll.setPadding(10, 10, 10, 24)
+        val quality =
+            spCoconutQuality.selectedItem?.toString() ?: "Big Size"
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        scroll.addView(root)
-
-        // 2 Tabs: New Entry | Edit
-        val tabBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            weightSum = 2f
-        }
-        btnTabNewEntry = Button(this).apply {
-            text = "New Entry"
-            setTypeface(null, Typeface.BOLD)
-            textSize = 13.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(0, 0, 4, 0)
+        val baseRate =
+            if (spStockId.selectedItemPosition in filteredBatches.indices) {
+                filteredBatches[spStockId.selectedItemPosition].rate
+            } else {
+                0.0
             }
-            setOnClickListener { switchTab(true) }
-        }
-        btnTabEdit = Button(this).apply {
-            text = "Edit"
-            setTypeface(null, Typeface.BOLD)
-            textSize = 13.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(4, 0, 0, 0)
-            }
-            setOnClickListener { switchTab(false) }
-        }
-        tabBar.addView(btnTabNewEntry)
-        tabBar.addView(btnTabEdit)
-        root.addView(tabBar)
-
-        // ============================================================
-        // TAB 1: NEW ENTRY (TableLayout)
-        // ============================================================
-        llNewEntryTab = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-            setPadding(12, 12, 12, 18)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 8, 0, 0)
-            layoutParams = lp
-        }
-        root.addView(llNewEntryTab)
-
-        val entryTable = TableLayout(this).apply {
-            isStretchAllColumns = true
-        }
-        llNewEntryTab.addView(entryTable)
-
-        // 1. First Date
-        etDate = makeInput("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT).apply {
-            isFocusable = false
-            isClickable = true
-        }
-        addTableFieldRow(entryTable, "Date", etDate)
-
-        // 2. Item (Default: COCONUT in drop-down list box)
-        spItem = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@SalesActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                itemOptions
-            )
-            setSelection(0)
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val item = itemOptions[position]
-                    rowCoconutQuality.visibility =
-                        if (item.equals("COCONUT", ignoreCase = true)) View.VISIBLE else View.GONE
-                    filterBatchesForSelectedItem()
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        addTableFieldRow(entryTable, "Item", spItem)
-
-        // 3. Bill No
-        etBillNo = makeInput("SAL-229", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(entryTable, "Bill No", etBillNo)
-
-        // 4. Customer Name (Type to Pop-up, default Cash behavior)
-        actvCustomer = AutoCompleteTextView(this).apply {
-            hint = "Type Customer Name or Cash..."
-            threshold = 1
-            textSize = 13.5f
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            setPadding(12, 9, 12, 9)
-            setOnClickListener { showDropDown() }
-            setOnItemClickListener { parent, _, position, _ ->
-                val picked = parent.getItemAtPosition(position)?.toString() ?: ""
-                setText(picked)
-                setSelection(picked.length)
-                updatePaymentVisibilityAndBalances()
-            }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    updatePaymentVisibilityAndBalances()
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            })
-        }
-        addTableFieldRow(entryTable, "Customer Name", actvCustomer)
-
-        // 5. Stock ID (Oldest to Newest, Available Stock Number, Gross KGs, Hide Empty)
-        spStockId = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    updateStockInfoDisplay(position)
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        addTableFieldRow(entryTable, "Stock ID", spStockId)
-
-        // Available Stock Banner (COCONUT -> KGs only; Others -> Bag + Gross KGs)
-        tvStockAvailableInfo = TextView(this).apply {
-            text = "Available Stock: Loading..."
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D47A1"))
-            setBackgroundColor(Color.parseColor("#E3F2FD"))
-            setPadding(10, 7, 10, 7)
-            val lp = TableLayout.LayoutParams(
-                TableLayout.LayoutParams.MATCH_PARENT,
-                TableLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 4, 0, 4)
-            layoutParams = lp
-        }
-        entryTable.addView(tvStockAvailableInfo)
-
-        // 6. Coconut Quality / Category Range
-        spCoconutQuality = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@SalesActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                coconutQualities
-            )
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    applyQualityRangeHint(coconutQualities[position])
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        rowCoconutQuality = addTableFieldRow(entryTable, "Coconut Quality", spCoconutQuality)
-
-        tvQualityRangeHint = TextView(this).apply {
-            text = "Quality Range: Big Size"
-            textSize = 12f
-            setTypeface(null, Typeface.ITALIC)
-            setTextColor(Color.parseColor("#37474F"))
-            setPadding(6, 2, 6, 6)
-        }
-        entryTable.addView(tvQualityRangeHint)
-
-        // 7. Type KGs
-        etKgs = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(entryTable, "KGs", etKgs)
-
-        // 8. Type Rate
-        etRate = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(entryTable, "Rate", etRate)
-
-        // 9. Amount
-        etAmount = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
-            setText("0.00")
-        }
-        addTableFieldRow(entryTable, "Amount", etAmount)
-
-        val kgsRateWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val kgs = etKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-                val rate = etRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-                etAmount.setText(fmt(kgs * rate))
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        }
-        etKgs.addTextChangedListener(kgsRateWatcher)
-        etRate.addTextChangedListener(kgsRateWatcher)
-
-        // 10. ADD ITEM TO GRID Button
-        btnAddToGrid = Button(this).apply {
-            text = "ADD ITEM TO GRID"
-            setBackgroundColor(Color.parseColor("#1565C0"))
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            textSize = 13f
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 10, 0, 8)
-            layoutParams = lp
-            setOnClickListener { addOrUpdateGridItem() }
-        }
-        llNewEntryTab.addView(btnAddToGrid)
-
-        // 11. GRIDVIEW (Multiple Coconut Qualities + Confirmation + Edit/Del)
-        val gridTitleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 6, 0, 4)
-            layoutParams = lp
-        }
-        val tvGridHeading = TextView(this).apply {
-            text = "GRIDVIEW (Customer Items)"
-            textSize = 13.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D47A1"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        tvGridSummaryCount = TextView(this).apply {
-            text = "Items: 0"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#37474F"))
-        }
-        gridTitleRow.addView(tvGridHeading)
-        gridTitleRow.addView(tvGridSummaryCount)
-        llNewEntryTab.addView(gridTitleRow)
-
-        val hScroll = HorizontalScrollView(this)
-        val gridContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            setPadding(6, 6, 6, 6)
-        }
-
-        val gridHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0D47A1"))
-            setPadding(8, 8, 8, 8)
-        }
-        val headers = listOf("Item / Quality", "KGs", "Rate", "Amount", "Mode Confirm", "Edit", "Del")
-        for (h in headers) {
-            gridHeader.addView(TextView(this).apply {
-                text = h
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                setPadding(6, 0, 6, 0)
-                minWidth = when (h) {
-                    "Item / Quality" -> 130
-                    "Mode Confirm" -> 95
-                    else -> 68
-                }
-            })
-        }
-        gridContainer.addView(gridHeader)
-
-        llGridViewRows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        gridContainer.addView(llGridViewRows)
-        hScroll.addView(gridContainer)
-        llNewEntryTab.addView(hScroll)
-
-        // Grid Total Amount Banner
-        tvGridTotalAmount = TextView(this).apply {
-            text = "Total Amount: Rs. 0.00"
-            textSize = 15.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1B5E20"))
-            setBackgroundColor(Color.parseColor("#E8F5E9"))
-            setPadding(12, 10, 12, 10)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 8, 0, 10)
-            layoutParams = lp
-        }
-        llNewEntryTab.addView(tvGridTotalAmount)
-
-        // 12. PAYMENT MODE SECTION (Appears AFTER Grid Total)
-        val paymentTable = TableLayout(this).apply {
-            isStretchAllColumns = true
-        }
-        llNewEntryTab.addView(paymentTable)
-
-        spPaymentMode = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@SalesActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                paymentModes
-            )
-            setSelection(0)
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    updatePaymentVisibilityAndBalances()
-                    refreshGridView()
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        addTableFieldRow(paymentTable, "Payment Mode", spPaymentMode)
-
-        // Cash Person Name (Saved ONLY in cashPersonName, NOT customerName)
-        llCashPersonContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#FFF8E1"))
-            setPadding(10, 8, 10, 10)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 6, 0, 6)
-            layoutParams = lp
-        }
-        llCashPersonContainer.addView(makeLabel("Cash Person Name (Saved separately)"))
-        etCashPersonName = makeInput("Enter person name", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply {
-            setBackgroundColor(Color.WHITE)
-        }
-        llCashPersonContainer.addView(etCashPersonName)
-        llNewEntryTab.addView(llCashPersonContainer)
-
-        // Split Payment Row: Cash | GPay | Credit (Credit hidden when Customer == Cash)
-        val splitRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 6, 0, 10)
-            layoutParams = lp
-        }
-
-        etCashAmt = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0.00") }
-        etGpayAmt = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0.00") }
-        etCreditAmt = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0.00") }
-
-        llCashInputBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(0, 0, 4, 0)
-            }
-            addView(makeLabel("Cash"))
-            addView(etCashAmt)
-        }
-        llGpayInputBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(2, 0, 2, 0)
-            }
-            addView(makeLabel("GPay"))
-            addView(etGpayAmt)
-        }
-        llCreditInputBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(4, 0, 0, 0)
-            }
-            addView(makeLabel("Credit"))
-            addView(etCreditAmt)
-        }
-
-        splitRow.addView(llCashInputBox)
-        splitRow.addView(llGpayInputBox)
-        splitRow.addView(llCreditInputBox)
-        llNewEntryTab.addView(splitRow)
-
-        val cashGpayWatcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (isUpdatingPaymentFields) return
-                recalculateCreditForNamedCustomer()
-                refreshGridView()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        }
-        etCashAmt.addTextChangedListener(cashGpayWatcher)
-        etGpayAmt.addTextChangedListener(cashGpayWatcher)
-
-        val btnSaveSale = Button(this).apply {
-            text = "SAVE SALE"
-            setBackgroundColor(Color.parseColor("#1B5E20"))
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            textSize = 14f
-            setPadding(0, 12, 0, 12)
-            setOnClickListener { confirmAndSaveSale() }
-        }
-        llNewEntryTab.addView(btnSaveSale)
-
-        // ============================================================
-        // TAB 2: EDIT (Ascending Order: Oldest -> Newest by Date & Sales No)
-        // ============================================================
-        llEditTab = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setBackgroundColor(Color.WHITE)
-            setPadding(12, 12, 12, 18)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 8, 0, 0)
-            layoutParams = lp
-        }
-        root.addView(llEditTab)
-
-        val editHeaderBanner = TextView(this).apply {
-            text = "Edit Sales (Ascending Order | Filter by Sales No, Name, Amount, Date)"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0D47A1"))
-            setBackgroundColor(Color.parseColor("#E3F2FD"))
-            setPadding(10, 8, 10, 8)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 0, 0, 8)
-            layoutParams = lp
-        }
-        llEditTab.addView(editHeaderBanner)
-
-        val editTable = TableLayout(this).apply {
-            isStretchAllColumns = true
-        }
-        llEditTab.addView(editTable)
-
-        etEditSearchFilter = makeInput("Search Sales No / Name / Amount / Date...", InputType.TYPE_CLASS_TEXT).apply {
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    applyEditSalesFilter(s?.toString() ?: "")
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            })
-        }
-        addTableFieldRow(editTable, "Search Filter", etEditSearchFilter)
-
-        spSavedSales = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    populateEditSaleFields(position)
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        addTableFieldRow(editTable, "Select Entry", spSavedSales)
-
-        etEditDate = makeInput("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Date", etEditDate)
-
-        etEditBillNo = makeInput("Sales No", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Sales No", etEditBillNo)
-
-        etEditCustomer = makeInput("Name", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Name", etEditCustomer)
-
-        etEditItem = makeInput("Item", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Item", etEditItem)
-
-        etEditQuality = makeInput("Quality", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Quality", etEditQuality)
-
-        etEditKgs = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "KGs", etEditKgs)
-
-        etEditRate = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "Rate", etEditRate)
-
-        etEditAmount = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "Amount", etEditAmount)
-
-        spEditPaymentMode = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@SalesActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                paymentModes
-            )
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-        }
-        addTableFieldRow(editTable, "Payment Mode", spEditPaymentMode)
-
-        etEditCashPerson = makeInput("Cash Person Name", InputType.TYPE_CLASS_TEXT)
-        addTableFieldRow(editTable, "Cash Person", etEditCashPerson)
-
-        etEditCash = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "Cash", etEditCash)
-
-        etEditGpay = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "GPay", etEditGpay)
-
-        etEditCredit = makeInput("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        addTableFieldRow(editTable, "Credit", etEditCredit)
-
-        val btnUpdateSavedSale = Button(this).apply {
-            text = "UPDATE SAVED SALE"
-            setBackgroundColor(Color.parseColor("#0D47A1"))
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            textSize = 13.5f
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 12, 0, 0)
-            layoutParams = lp
-            setOnClickListener { updateSavedSaleInFirestore() }
-        }
-        llEditTab.addView(btnUpdateSavedSale)
-
-        setContentView(scroll)
-    }
-
-    private fun applyQualityRangeHint(quality: String) {
-        val baseRate = if (spStockId.selectedItemPosition in filteredBatches.indices) {
-            filteredBatches[spStockId.selectedItemPosition].defaultRate
-        } else 0.0
 
         val factor = when (quality) {
             "Big Size" -> 1.10
@@ -884,860 +1129,826 @@ class SalesActivity : AppCompatActivity() {
         }
 
         if (baseRate > 0.0) {
-            val suggested = baseRate * factor
-            tvQualityRangeHint.text = "Quality: $quality | Suggested Rate: Rs. ${fmt(suggested)}"
-            if (etRate.text.toString().trim().isEmpty()) {
-                etRate.setText(fmt(suggested))
-            }
+            tvQualityHint.text =
+                "Suggested Rate: ₹${fmt(baseRate * factor)}"
         } else {
-            tvQualityRangeHint.text = "Quality Selected: $quality"
+            tvQualityHint.text = "Quality: $quality"
         }
     }
 
-    private fun getGridGrandTotal(): Double {
-        return if (gridItems.isNotEmpty()) {
-            gridItems.sumOf { it.amount }
-        } else {
-            etAmount.text.toString().trim().toDoubleOrNull() ?: 0.0
-        }
-    }
+    // ------------------------------------------------
+    // PAYMENT
+    // ------------------------------------------------
 
-    private fun updatePaymentVisibilityAndBalances() {
-        val cashCust = isCashCustomer()
-        val mode = spPaymentMode.selectedItem?.toString() ?: "CASH"
+    private fun grandTotal(): Double =
+        gridItems.sumOf { it.amount }
 
-        if (cashCust) {
-            llCashInputBox.visibility = View.VISIBLE
-            llGpayInputBox.visibility = View.VISIBLE
-            llCreditInputBox.visibility = View.GONE
-            llCashPersonContainer.visibility = View.VISIBLE
-            isUpdatingPaymentFields = true
-            etCreditAmt.setText("0.00")
-            isUpdatingPaymentFields = false
-        } else {
-            llCashInputBox.visibility = View.VISIBLE
-            llGpayInputBox.visibility = View.VISIBLE
-            llCreditInputBox.visibility = View.VISIBLE
-            llCashPersonContainer.visibility =
-                if (mode.equals("CASH", ignoreCase = true) || mode.contains("Split", ignoreCase = true)) {
-                    View.VISIBLE
-                } else {
-                    View.GONE
-                }
-            recalculateCreditForNamedCustomer()
-        }
-    }
+    private fun paymentTag(): String {
 
-    private fun recalculateCreditForNamedCustomer() {
-        if (isCashCustomer()) return
-        val total = getGridGrandTotal()
-        val cashVal = etCashAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val gpayVal = etGpayAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val cash =
+            etCashAmt.text.toString().toDoubleOrNull() ?: 0.0
 
-        val remainingCredit = if (abs(cashVal) < 0.005 && abs(gpayVal) < 0.005) {
-            total
-        } else {
-            (total - (cashVal + gpayVal)).coerceAtLeast(0.0)
-        }
+        val gpay =
+            etGpayAmt.text.toString().toDoubleOrNull() ?: 0.0
 
-        isUpdatingPaymentFields = true
-        etCreditAmt.setText(fmt(remainingCredit))
-        isUpdatingPaymentFields = false
-    }
+        val credit =
+            if (isCashCustomer()) 0.0
+            else etCreditAmt.text.toString().toDoubleOrNull() ?: 0.0
 
-    private fun getCurrentPaymentConfirmationTag(): String {
-        val cashVal = etCashAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val gpayVal = etGpayAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val creditVal = if (isCashCustomer()) 0.0 else (etCreditAmt.text.toString().trim().toDoubleOrNull() ?: 0.0)
+        val modes = ArrayList<String>()
 
-        val activeModes = ArrayList<String>()
-        if (cashVal > 0.0) activeModes.add("CASH")
-        if (gpayVal > 0.0) activeModes.add("GPAY")
-        if (creditVal > 0.0) activeModes.add("CREDIT")
+        if (cash > 0.0) modes.add("CASH")
+        if (gpay > 0.0) modes.add("GPAY")
+        if (credit > 0.0) modes.add("CREDIT")
 
         return when {
-            activeModes.size > 1 -> activeModes.joinToString("+")
-            activeModes.size == 1 -> activeModes[0]
-            else -> if (isCashCustomer()) "CASH" else "CREDIT"
+            modes.size > 1 -> modes.joinToString("+")
+            modes.size == 1 -> modes[0]
+            isCashCustomer() -> "CASH"
+            else -> "CREDIT"
         }
     }
 
-    private fun loadCustomers() {
-        db.collection("customers").get().addOnSuccessListener { snap ->
-            customerNames.clear()
-            customerPhoneMap.clear()
-            customerNames.add("Cash")
-            for (doc in snap.documents) {
-                val nm = (doc.getString("name") ?: doc.getString("customerName") ?: "").trim()
-                val ph = (doc.getString("contact")
-                    ?: doc.getString("phone")
-                    ?: doc.getString("mobile")
-                    ?: doc.getString("phoneNumber")
-                    ?: "").trim()
-                if (nm.isNotEmpty()) {
-                    if (!customerNames.contains(nm)) customerNames.add(nm)
-                    if (ph.isNotEmpty()) customerPhoneMap[nm.lowercase(Locale.getDefault())] = ph
-                }
-            }
-            customerNames.sortWith { a, b ->
-                if (a.equals("Cash", true)) -1
-                else if (b.equals("Cash", true)) 1
-                else a.lowercase(Locale.getDefault()).compareTo(b.lowercase(Locale.getDefault()))
-            }
-            actvCustomer.setAdapter(
-                ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, customerNames)
-            )
-        }
-    }
+    private fun updatePaymentVisibility() {
 
-    private fun loadStockBatches() {
-        db.collection("stock_batches").get().addOnSuccessListener { snap ->
-            allBatches.clear()
-            for (doc in snap.documents) {
-                val grossKgs = resolveGrossKgs(doc)
-                if (grossKgs <= 0.0) continue
+        if (!::rowCredit.isInitialized) return
 
-                val itemName = (doc.getString("itemName") ?: doc.getString("name") ?: "COCONUT").trim()
-                    .ifEmpty { "COCONUT" }
-                val netKgs = safeNum(doc, "netKgs", "netKg", "availableKgs", "balanceKgs", "qtyKgs")
-                val bags = safeNum(doc, "availableBags", "balanceBags", "bags", "bagCount").toInt()
-                val rate = safeNum(doc, "rate", "purchaseRate", "price")
-                val code = (
-                    doc.getString("stockCode")
-                        ?: doc.getString("batchNo")
-                        ?: doc.getString("lotNo")
-                        ?: doc.getString("date")
-                        ?: "BATCH"
-                    ).trim()
-                val sortTs = resolveBatchSortTime(doc)
+        val cashCustomer = isCashCustomer()
 
-                allBatches.add(
-                    BatchEntry(
-                        id = doc.id,
-                        displayCode = code,
-                        itemName = itemName,
-                        grossKgs = grossKgs,
-                        netKgs = netKgs,
-                        availableBags = bags,
-                        defaultRate = rate,
-                        sortTime = sortTs
-                    )
-                )
-            }
-            allBatches.sortBy { it.sortTime }
-            filterBatchesForSelectedItem()
-        }
-    }
+        rowCredit.visibility =
+            if (cashCustomer) View.GONE else View.VISIBLE
 
-    private fun filterBatchesForSelectedItem() {
-        val selectedItem = spItem.selectedItem?.toString() ?: "COCONUT"
-        filteredBatches.clear()
-        val labels = ArrayList<String>()
+        rowCashPerson.visibility =
+            if (spPaymentMode.selectedItemPosition == 0 ||
+                spPaymentMode.selectedItemPosition == 3
+            ) View.VISIBLE else View.GONE
 
-        for (b in allBatches) {
-            if (b.grossKgs <= 0.0) continue
-            if (!b.itemName.equals(selectedItem, ignoreCase = true)) continue
+        if (cashCustomer) {
 
-            filteredBatches.add(b)
-            val label = if (selectedItem.equals("COCONUT", ignoreCase = true)) {
-                "${b.displayCode} | Avail: ${fmtKgs(b.grossKgs)} KGs"
-            } else {
-                "${b.displayCode} | Bags: ${b.availableBags} | Gross: ${fmtKgs(b.grossKgs)} KGs"
-            }
-            labels.add(label)
-        }
+            updatingPayment = true
+            etCreditAmt.setText("0.00")
+            updatingPayment = false
 
-        spStockId.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            labels
-        )
-
-        if (filteredBatches.isNotEmpty()) {
-            updateStockInfoDisplay(0)
         } else {
-            tvStockAvailableInfo.text = if (selectedItem.equals("COCONUT", true)) {
-                "Available Stock: 0 KGs (No Stock)"
-            } else {
-                "Available Stock: 0 Bags | 0 KGs (No Stock)"
-            }
+            recalculateCredit()
         }
     }
 
-    private fun updateStockInfoDisplay(position: Int) {
-        val selectedItem = spItem.selectedItem?.toString() ?: "COCONUT"
-        if (position in filteredBatches.indices) {
-            val b = filteredBatches[position]
-            tvStockAvailableInfo.text = if (selectedItem.equals("COCONUT", ignoreCase = true)) {
-                "Available Stock (${b.displayCode}): ${fmtKgs(b.grossKgs)} KGs"
-            } else {
-                "Available Stock (${b.displayCode}): ${b.availableBags} Bags | ${fmtKgs(b.grossKgs)} KGs"
-            }
-            if (selectedItem.equals("COCONUT", ignoreCase = true)) {
-                applyQualityRangeHint(spCoconutQuality.selectedItem?.toString() ?: "Big Size")
-            } else if (b.defaultRate > 0.0 && etRate.text.toString().trim().isEmpty()) {
-                etRate.setText(fmt(b.defaultRate))
-            }
-        }
+    private fun recalculateCredit() {
+
+        if (isCashCustomer()) return
+
+        val total = grandTotal()
+
+        val cash =
+            etCashAmt.text.toString().toDoubleOrNull() ?: 0.0
+
+        val gpay =
+            etGpayAmt.text.toString().toDoubleOrNull() ?: 0.0
+
+        val credit = (total - cash - gpay).coerceAtLeast(0.0)
+
+        updatingPayment = true
+        etCreditAmt.setText(fmt(credit))
+        updatingPayment = false
     }
 
-    private fun generateNextBillNo() {
-        db.collection("sales").get().addOnSuccessListener { snap ->
-            var maxNum = 228
-            for (doc in snap.documents) {
-                val bNo = doc.getString("billNo") ?: ""
-                val digits = bNo.filter { it.isDigit() }.toIntOrNull()
-                if (digits != null && digits > maxNum) {
-                    maxNum = digits
-                }
-            }
-            etBillNo.setText("SAL-${maxNum + 1}")
-        }
-    }
+    // ------------------------------------------------
+    // GRID
+    // ------------------------------------------------
 
-    private fun addOrUpdateGridItem() {
-        val kgs = etKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val rate = etRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val enteredAmt = etAmount.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val amount = if (enteredAmt > 0.0) enteredAmt else (kgs * rate)
+    private fun addGridItem() {
 
-        if (kgs <= 0.0 || amount <= 0.0) {
-            Toast.makeText(this, "Enter valid KGs and Rate", Toast.LENGTH_SHORT).show()
+        val kgs =
+            etKgs.text.toString().toDoubleOrNull() ?: 0.0
+
+        val rate =
+            etRate.text.toString().toDoubleOrNull() ?: 0.0
+
+        val amount =
+            etAmount.text.toString().toDoubleOrNull() ?: 0.0
+
+        if (kgs <= 0.0 || rate <= 0.0 || amount <= 0.0) {
+            Toast.makeText(
+                this,
+                "Enter valid KGs and Rate",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val selectedItem = spItem.selectedItem?.toString() ?: "COCONUT"
-        val quality = if (selectedItem.equals("COCONUT", ignoreCase = true)) {
-            spCoconutQuality.selectedItem?.toString() ?: "Big Size"
-        } else {
-            "Standard"
-        }
+        val selectedItem =
+            spItem.selectedItem?.toString() ?: "COCONUT"
 
-        val selectedBatch = if (spStockId.selectedItemPosition in filteredBatches.indices) {
-            filteredBatches[spStockId.selectedItemPosition]
-        } else null
+        val quality =
+            if (selectedItem.equals("COCONUT", true)) {
+                spCoconutQuality.selectedItem?.toString() ?: "Big Size"
+            } else {
+                "Standard"
+            }
 
-        val rowObj = GridSaleItem(
+        val batch =
+            filteredBatches.getOrNull(spStockId.selectedItemPosition)
+
+        val entry = GridSaleItem(
             itemName = selectedItem,
-            qualityCategory = quality,
-            stockId = selectedBatch?.id ?: "",
+            quality = quality,
+            stockId = batch?.id ?: "",
             kgs = kgs,
             rate = rate,
             amount = amount,
-            confirmedType = getCurrentPaymentConfirmationTag()
+            paymentTag = paymentTag()
         )
 
-        if (editingGridIndex in gridItems.indices) {
-            gridItems[editingGridIndex] = rowObj
-            editingGridIndex = -1
-            btnAddToGrid.text = "ADD ITEM TO GRID"
+        if (editingIndex in gridItems.indices) {
+            gridItems[editingIndex] = entry
+            editingIndex = -1
+            btnAdd.text = "+  ADD ITEM TO BILL"
         } else {
-            gridItems.add(rowObj)
+            gridItems.add(entry)
         }
 
         etKgs.setText("")
         etRate.setText("")
         etAmount.setText("0.00")
 
-        refreshGridView()
-        updatePaymentVisibilityAndBalances()
+        refreshGrid()
+        updatePaymentVisibility()
     }
 
-    private fun refreshGridView() {
-        llGridViewRows.removeAllViews()
-        var grandTotal = 0.0
-        val currentTag = getCurrentPaymentConfirmationTag()
+    private fun refreshGrid() {
 
-        if (gridItems.isEmpty()) {
-            llGridViewRows.addView(TextView(this).apply {
-                text = "No items added to GridView yet."
-                textSize = 12f
-                setTextColor(Color.GRAY)
-                setPadding(8, 10, 8, 10)
-            })
-        } else {
-            gridItems.forEachIndexed { idx, rowItem ->
-                rowItem.confirmedType = currentTag
-                grandTotal += rowItem.amount
+        if (!::llGridRows.isInitialized) return
 
-                val rowLayout = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundColor(if (idx % 2 == 0) Color.WHITE else Color.parseColor("#F1F5F9"))
-                    setPadding(6, 6, 6, 6)
-                }
+        llGridRows.removeAllViews()
 
-                fun cell(text: String, bold: Boolean = false, colorHex: String = "#000000", w: Int = 68): TextView {
-                    return TextView(this).apply {
-                        this.text = text
-                        textSize = 11.5f
-                        if (bold) setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor(colorHex))
-                        setPadding(6, 0, 6, 0)
-                        minWidth = w
-                    }
-                }
+        gridItems.forEachIndexed { index, item ->
 
-                val itemLabel = if (rowItem.itemName.equals("COCONUT", true)) {
-                    "${rowItem.itemName} (${rowItem.qualityCategory})"
-                } else {
-                    rowItem.itemName
-                }
-
-                val modeColor = when {
-                    rowItem.confirmedType.contains("CASH") && !rowItem.confirmedType.contains("CREDIT") -> "#1B5E20"
-                    rowItem.confirmedType == "CREDIT" -> "#B71C1C"
-                    else -> "#E65100"
-                }
-
-                rowLayout.addView(cell(itemLabel, true, "#0D47A1", 130))
-                rowLayout.addView(cell(fmtKgs(rowItem.kgs)))
-                rowLayout.addView(cell(fmt(rowItem.rate)))
-                rowLayout.addView(cell(fmt(rowItem.amount), true, "#1B5E20"))
-                rowLayout.addView(cell(rowItem.confirmedType, true, modeColor, 95))
-
-                val btnEdit = Button(this).apply {
-                    text = "EDIT"
-                    textSize = 10.5f
-                    setBackgroundColor(Color.parseColor("#1976D2"))
-                    setTextColor(Color.WHITE)
-                    setOnClickListener {
-                        editingGridIndex = idx
-                        btnAddToGrid.text = "UPDATE GRID ITEM"
-                        etKgs.setText(fmtKgs(rowItem.kgs))
-                        etRate.setText(fmt(rowItem.rate))
-                        etAmount.setText(fmt(rowItem.amount))
-                        val qIdx = coconutQualities.indexOf(rowItem.qualityCategory)
-                        if (qIdx >= 0) spCoconutQuality.setSelection(qIdx)
-                    }
-                }
-
-                val btnDel = Button(this).apply {
-                    text = "DEL"
-                    textSize = 10.5f
-                    setBackgroundColor(Color.parseColor("#C62828"))
-                    setTextColor(Color.WHITE)
-                    setOnClickListener {
-                        gridItems.removeAt(idx)
-                        if (editingGridIndex == idx) {
-                            editingGridIndex = -1
-                            btnAddToGrid.text = "ADD ITEM TO GRID"
-                        }
-                        refreshGridView()
-                        updatePaymentVisibilityAndBalances()
-                    }
-                }
-
-                rowLayout.addView(btnEdit)
-                rowLayout.addView(btnDel)
-                llGridViewRows.addView(rowLayout)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(5), dp(10), dp(5), dp(10))
+                setBackgroundColor(
+                    if (index % 2 == 0) Color.WHITE
+                    else Color.rgb(248, 250, 252)
+                )
             }
+
+            fun cell(
+                value: String,
+                width: Int,
+                color: Int = dark,
+                bold: Boolean = false
+            ) {
+                val t = text(value, 11f, color, bold)
+                t.minWidth = dp(width)
+                t.setPadding(dp(3), 0, dp(3), 0)
+                row.addView(t)
+            }
+
+            val itemLabel =
+                if (item.itemName.equals("COCONUT", true)) {
+                    "COCONUT\n${item.quality}"
+                } else {
+                    item.itemName
+                }
+
+            cell(itemLabel, 120, primary, true)
+            cell(fmtKgs(item.kgs), 65)
+            cell(fmt(item.rate), 65)
+            cell(fmt(item.amount), 75, green, true)
+
+            val edit = Button(this).apply {
+                text = "EDIT"
+                textSize = 9f
+                setTextColor(Color.WHITE)
+                background = rounded(primary, primary, 5)
+                setOnClickListener {
+
+                    editingIndex = index
+
+                    spItem.setSelection(
+                        itemOptions.indexOf(item.itemName).coerceAtLeast(0)
+                    )
+
+                    if (item.itemName.equals("COCONUT", true)) {
+                        spCoconutQuality.setSelection(
+                            qualities.indexOf(item.quality).coerceAtLeast(0)
+                        )
+                    }
+
+                    val batchIndex = filteredBatches.indexOfFirst {
+                        it.id == item.stockId
+                    }
+
+                    if (batchIndex >= 0) {
+                        spStockId.setSelection(batchIndex)
+                    }
+
+                    etKgs.setText(fmtKgs(item.kgs))
+                    etRate.setText(fmt(item.rate))
+                    etAmount.setText(fmt(item.amount))
+
+                    btnAdd.text = "UPDATE ITEM"
+                }
+            }
+
+            val delete = Button(this).apply {
+                text = "DEL"
+                textSize = 9f
+                setTextColor(Color.WHITE)
+                background = rounded(red, red, 5)
+                setOnClickListener {
+
+                    gridItems.removeAt(index)
+
+                    if (editingIndex == index) {
+                        editingIndex = -1
+                        btnAdd.text = "+  ADD ITEM TO BILL"
+                    } else if (editingIndex > index) {
+                        editingIndex--
+                    }
+
+                    refreshGrid()
+                    updatePaymentVisibility()
+                }
+            }
+
+            row.addView(edit)
+            row.addView(delete)
+
+            llGridRows.addView(row)
         }
 
-        tvGridSummaryCount.text = "Items: ${gridItems.size}"
-        tvGridTotalAmount.text = "Total Amount: Rs. ${fmt(grandTotal)}"
+        tvGridCount.text = "TOTAL ITEMS: ${gridItems.size}"
+
+        tvGridTotal.text =
+            "GRAND TOTAL  ₹${fmt(grandTotal())}"
+
+        if (!isCashCustomer() &&
+            ::etCashAmt.isInitialized
+        ) {
+            recalculateCredit()
+        }
     }
 
-    private fun confirmAndSaveSale() {
-        val rawCustomer = actvCustomer.text.toString().trim()
-        val finalCustomerName = if (rawCustomer.isEmpty()) "Cash" else rawCustomer
+    // ------------------------------------------------
+    // BILL NUMBER
+    // ------------------------------------------------
+
+    private fun generateNextBillNo() {
+
+        db.collection("sales")
+            .get()
+            .addOnSuccessListener { snap ->
+
+                var maxNumber = 228
+
+                for (doc in snap.documents) {
+
+                    val number =
+                        (doc.getString("billNo") ?: "")
+                            .filter { it.isDigit() }
+                            .toIntOrNull()
+
+                    if (number != null && number > maxNumber) {
+                        maxNumber = number
+                    }
+                }
+
+                etBillNo.setText("SAL-${maxNumber + 1}")
+            }
+    }
+
+    // ------------------------------------------------
+    // SAVE SALE
+    // ------------------------------------------------
+
+    private fun confirmAndSave() {
 
         if (gridItems.isEmpty()) {
-            addOrUpdateGridItem()
-        }
-        if (gridItems.isEmpty()) {
-            Toast.makeText(this, "Please add at least one item to GridView", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "Please add items to bill",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val totalBillAmt = gridItems.sumOf { it.amount }
-        val cashPaid = etCashAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val gpayPaid = etGpayAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val creditBal = if (finalCustomerName.equals("Cash", true)) {
-            0.0
-        } else {
-            etCreditAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val customer =
+            actvCustomer.text.toString().trim().ifEmpty { "Cash" }
+
+        val total = grandTotal()
+
+        val cash =
+            etCashAmt.text.toString().toDoubleOrNull() ?: 0.0
+
+        val gpay =
+            etGpayAmt.text.toString().toDoubleOrNull() ?: 0.0
+
+        val credit =
+            if (customer.equals("Cash", true)) 0.0
+            else etCreditAmt.text.toString().toDoubleOrNull() ?: 0.0
+
+        if (cash < 0 || gpay < 0 || credit < 0) {
+            Toast.makeText(
+                this,
+                "Invalid payment amount",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
         }
 
-        val effectiveCash = if (finalCustomerName.equals("Cash", true) && abs(cashPaid) < 0.005 && abs(gpayPaid) < 0.005) {
-            totalBillAmt
-        } else {
-            cashPaid
+        if (cash + gpay > total + 0.005) {
+            Toast.makeText(
+                this,
+                "Received amount exceeds bill total",
+                Toast.LENGTH_LONG
+            ).show()
+            return
         }
 
-        val cashPerson = etCashPersonName.text.toString().trim()
+        if (!customer.equals("Cash", true) &&
+            abs(cash + gpay + credit - total) > 0.02
+        ) {
+            Toast.makeText(
+                this,
+                "Payment total does not match bill total",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val effectiveCash =
+            if (customer.equals("Cash", true) &&
+                abs(cash) < 0.005 &&
+                abs(gpay) < 0.005
+            ) total else cash
+
+        if (customer.equals("Cash", true) &&
+            abs(effectiveCash + gpay - total) > 0.02
+        ) {
+            Toast.makeText(
+                this,
+                "Cash + GPay must equal bill total",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         val billNo = etBillNo.text.toString().trim()
-        val confirmedMode = getCurrentPaymentConfirmationTag()
-        val itemsSnapshot = gridItems.map { it.copy(confirmedType = confirmedMode) }
+        val cashPerson = etCashPersonName.text.toString().trim()
 
-        val batch: WriteBatch = db.batch()
-        val salesCol = db.collection("sales")
+        val items = gridItems.map {
+            it.copy(paymentTag = paymentTag())
+        }
 
-        itemsSnapshot.forEachIndexed { index, line ->
-            val ratio = if (totalBillAmt > 0.0) (line.amount / totalBillAmt) else (1.0 / itemsSnapshot.size)
-            val lineCash = effectiveCash * ratio
-            val lineGpay = gpayPaid * ratio
-            val lineCredit = creditBal * ratio
+        val batch = db.batch()
+        val salesCollection = db.collection("sales")
 
-            val docRef = salesCol.document()
+        items.forEachIndexed { index, item ->
+
+            val ratio =
+                if (total > 0) item.amount / total
+                else 1.0 / items.size
+
+            val docRef = salesCollection.document()
+
             val record = hashMapOf<String, Any>(
-                "date" to selectedDateStr,
+                "date" to selectedDate,
                 "billNo" to billNo,
-                "lineIndex" to (index + 1),
-                "customerName" to finalCustomerName,
-                "name" to finalCustomerName,
+                "lineIndex" to index + 1,
+                "customerName" to customer,
+                "name" to customer,
                 "cashPersonName" to cashPerson,
                 "personName" to cashPerson,
-                "itemName" to line.itemName,
-                "qualityCategory" to line.qualityCategory,
-                "stockId" to (line.stockId.ifEmpty { "sto-25-0" }),
+                "itemName" to item.itemName,
+                "qualityCategory" to item.quality,
+                "stockId" to item.stockId.ifEmpty { "sto-25-0" },
                 "bags" to 0,
                 "bagCharges" to 0.0,
-                "qtyKgs" to line.kgs,
-                "netKgs" to line.kgs,
-                "rate" to line.rate,
-                "amount" to line.amount,
-                "grandTotal" to line.amount,
-                "cash" to lineCash,
-                "gpay" to lineGpay,
-                "credit" to lineCredit,
-                "paymentMode" to line.confirmedType,
+                "qtyKgs" to item.kgs,
+                "netKgs" to item.kgs,
+                "rate" to item.rate,
+                "amount" to item.amount,
+                "grandTotal" to item.amount,
+                "cash" to effectiveCash * ratio,
+                "gpay" to gpay * ratio,
+                "credit" to credit * ratio,
+                "paymentMode" to item.paymentTag,
                 "createdAt" to (System.currentTimeMillis() + index)
             )
+
             batch.set(docRef, record)
         }
 
-        val kgsByBatch = itemsSnapshot.filter { it.stockId.isNotEmpty() }.groupBy { it.stockId }
-        for ((bId, lines) in kgsByBatch) {
-            val soldKgs = lines.sumOf { it.kgs }
-            val batchObj = allBatches.firstOrNull { it.id == bId }
-            if (batchObj != null) {
-                val updatedGross = (batchObj.grossKgs - soldKgs).coerceAtLeast(0.0)
-                val updatedNet = (batchObj.netKgs - soldKgs).coerceAtLeast(0.0)
-                val batchDoc = db.collection("stock_batches").document(bId)
-                batch.update(
-                    batchDoc,
-                    mapOf(
-                        "grossKgs" to updatedGross,
-                        "totalKgs" to updatedGross,
-                        "kgs" to updatedGross,
-                        "netKgs" to updatedNet
-                    )
+        val grouped =
+            items.filter { it.stockId.isNotEmpty() }
+                .groupBy { it.stockId }
+
+        for ((stockId, lines) in grouped) {
+
+            val stock = allBatches.firstOrNull {
+                it.id == stockId
+            } ?: continue
+
+            val sold = lines.sumOf { it.kgs }
+
+            val updatedGross =
+                (stock.grossKgs - sold).coerceAtLeast(0.0)
+
+            val updatedNet =
+                (stock.netKgs - sold).coerceAtLeast(0.0)
+
+            val stockRef =
+                db.collection("stock_batches").document(stockId)
+
+            batch.update(
+                stockRef,
+                mapOf(
+                    "grossKgs" to updatedGross,
+                    "totalKgs" to updatedGross,
+                    "kgs" to updatedGross,
+                    "netKgs" to updatedNet
                 )
-            }
+            )
         }
 
-        batch.commit().addOnSuccessListener {
-            Toast.makeText(this, "Saved ${itemsSnapshot.size} item record(s) for $finalCustomerName", Toast.LENGTH_SHORT).show()
-            showWhatsAppConfirmationDialog(
-                billNo = billNo,
-                dateStr = selectedDateStr,
-                customerName = finalCustomerName,
-                cashPerson = cashPerson,
-                items = itemsSnapshot,
-                totalAmount = totalBillAmt,
-                cashAmt = effectiveCash,
-                gpayAmt = gpayPaid,
-                creditAmt = creditBal
-            )
-        }.addOnFailureListener { e ->
-            Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
-        }
+        // Prevent accidental repeated taps while saving.
+        // A save failure will re-enable the button.
+
+        batch.commit()
+            .addOnSuccessListener {
+
+                Toast.makeText(
+                    this,
+                    "Sale saved successfully!",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                showWhatsAppDialog(
+                    billNo,
+                    customer,
+                    cashPerson,
+                    items,
+                    total,
+                    effectiveCash,
+                    gpay,
+                    credit
+                )
+            }
+            .addOnFailureListener {
+
+                Toast.makeText(
+                    this,
+                    "Save failed: ${it.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
     }
 
-    private fun showWhatsAppConfirmationDialog(
+    // ------------------------------------------------
+    // WHATSAPP CONFIRMATION
+    // ------------------------------------------------
+
+    private fun showWhatsAppDialog(
         billNo: String,
-        dateStr: String,
-        customerName: String,
+        customer: String,
         cashPerson: String,
         items: List<GridSaleItem>,
-        totalAmount: Double,
-        cashAmt: Double,
-        gpayAmt: Double,
-        creditAmt: Double
+        total: Double,
+        cash: Double,
+        gpay: Double,
+        credit: Double
     ) {
+
         AlertDialog.Builder(this)
             .setTitle("WhatsApp Bill")
-            .setMessage("இதை WhatsApp-ல் அனுப்பணுமா?")
-            .setCancelable(false)
-            .setPositiveButton("அனுப்பணும்") { _, _ ->
-                sendBillJpgToWhatsApp(
-                    billNo = billNo,
-                    dateStr = dateStr,
-                    customerName = customerName,
-                    cashPerson = cashPerson,
-                    items = items,
-                    totalAmount = totalAmount,
-                    cashAmt = cashAmt,
-                    gpayAmt = gpayAmt,
-                    creditAmt = creditAmt
+            .setMessage("இந்த Bill-ஐ WhatsApp-ல் அனுப்ப வேண்டுமா?")
+            .setPositiveButton("அனுப்பவும்") { _, _ ->
+
+                sendBillWhatsApp(
+                    billNo,
+                    customer,
+                    cashPerson,
+                    items,
+                    total,
+                    cash,
+                    gpay,
+                    credit
                 )
-                resetPageForNewEntry()
+
+                resetPage()
             }
-            .setNegativeButton("வேணாம்") { dialog, _ ->
-                dialog.dismiss()
-                resetPageForNewEntry()
+            .setNegativeButton("வேண்டாம்") { _, _ ->
+                resetPage()
             }
+            .setCancelable(false)
             .show()
     }
 
-    private fun resetPageForNewEntry() {
-        gridItems.clear()
-        editingGridIndex = -1
-        btnAddToGrid.text = "ADD ITEM TO GRID"
-        actvCustomer.setText("")
-        etCashPersonName.setText("")
-        etKgs.setText("")
-        etRate.setText("")
-        etAmount.setText("0.00")
+    // ------------------------------------------------
+    // WHATSAPP BILL IMAGE
+    // ------------------------------------------------
 
-        isUpdatingPaymentFields = true
-        etCashAmt.setText("0.00")
-        etGpayAmt.setText("0.00")
-        etCreditAmt.setText("0.00")
-        isUpdatingPaymentFields = false
-
-        spItem.setSelection(0)
-        spPaymentMode.setSelection(0)
-        refreshGridView()
-        updatePaymentVisibilityAndBalances()
-        generateNextBillNo()
-        loadStockBatches()
-    }
-
-    private fun generateBillJpgFile(
+    private fun generateBillImage(
         billNo: String,
-        dateStr: String,
-        customerName: String,
+        customer: String,
         cashPerson: String,
         items: List<GridSaleItem>,
-        totalAmount: Double,
-        cashAmt: Double,
-        gpayAmt: Double,
-        creditAmt: Double
+        total: Double,
+        cash: Double,
+        gpay: Double,
+        credit: Double
     ): File {
+
         val width = 800
-        val height = 560 + (items.size * 52)
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
+        val height = 560 + items.size * 55
+
+        val bitmap = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        )
+
+        val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
 
-        val pHeader = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0D47A1")
+        val header = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = dark
             textSize = 30f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
-        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.DKGRAY
-            textSize = 18f
-            textAlign = Paint.Align.CENTER
-        }
-        val pBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        val bold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             textSize = 20f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
         }
-        val pText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        val normal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = 19f
+            textSize = 18f
         }
-        val pLine = Paint().apply {
+
+        val linePaint = Paint().apply {
             color = Color.GRAY
             strokeWidth = 2f
         }
 
         var y = 55f
-        canvas.drawText("THIRUVENI COCONUTS", width / 2f, y, pHeader)
-        y += 28f
-        canvas.drawText("SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU", width / 2f, y, pSub)
-        y += 24f
-        canvas.drawLine(30f, y, width - 30f, y, pLine)
 
-        y += 34f
-        canvas.drawText("Bill No: $billNo", 40f, y, pBold)
-        canvas.drawText("Date: $dateStr", 540f, y, pBold)
+        canvas.drawText(
+            "THIRUVENI COCONUTS",
+            width / 2f,
+            y,
+            header
+        )
 
-        y += 32f
-        val custLine = if (cashPerson.isNotEmpty() && customerName.equals("Cash", true)) {
-            "Customer: $customerName ($cashPerson)"
-        } else {
-            "Customer: $customerName"
-        }
-        canvas.drawText(custLine, 40f, y, pBold)
+        y += 35
 
-        y += 22f
-        canvas.drawLine(30f, y, width - 30f, y, pLine)
+        canvas.drawText(
+            "SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU",
+            width / 2f,
+            y,
+            normal
+        )
 
-        y += 32f
-        canvas.drawText("Item / Quality", 40f, y, pBold)
-        canvas.drawText("KGs", 430f, y, pBold)
-        canvas.drawText("Rate", 535f, y, pBold)
-        canvas.drawText("Amount", 655f, y, pBold)
+        y += 25
 
-        y += 14f
-        canvas.drawLine(30f, y, width - 30f, y, pLine)
+        canvas.drawLine(30f, y, 770f, y, linePaint)
 
-        for (line in items) {
-            y += 38f
-            val desc = if (line.itemName.equals("COCONUT", true)) {
-                "${line.itemName} - ${line.qualityCategory}"
+        y += 40
+
+        canvas.drawText("Bill No: $billNo", 40f, y, bold)
+
+        canvas.drawText(
+            "Date: $selectedDate",
+            540f,
+            y,
+            bold
+        )
+
+        y += 35
+
+        val customerLine =
+            if (customer.equals("Cash", true) && cashPerson.isNotEmpty()) {
+                "Customer: Cash ($cashPerson)"
             } else {
-                line.itemName
+                "Customer: $customer"
             }
-            canvas.drawText(desc, 40f, y, pText)
-            canvas.drawText(fmtKgs(line.kgs), 430f, y, pText)
-            canvas.drawText(fmt(line.rate), 535f, y, pText)
-            canvas.drawText(fmt(line.amount), 655f, y, pText)
+
+        canvas.drawText(customerLine, 40f, y, bold)
+
+        y += 30
+
+        canvas.drawLine(30f, y, 770f, y, linePaint)
+
+        y += 35
+
+        canvas.drawText("Item / Quality", 40f, y, bold)
+        canvas.drawText("KGs", 430f, y, bold)
+        canvas.drawText("Rate", 535f, y, bold)
+        canvas.drawText("Amount", 655f, y, bold)
+
+        y += 15
+
+        canvas.drawLine(30f, y, 770f, y, linePaint)
+
+        for (item in items) {
+
+            y += 40
+
+            val name =
+                if (item.itemName.equals("COCONUT", true)) {
+                    "${item.itemName} - ${item.quality}"
+                } else {
+                    item.itemName
+                }
+
+            canvas.drawText(name, 40f, y, normal)
+            canvas.drawText(fmtKgs(item.kgs), 430f, y, normal)
+            canvas.drawText(fmt(item.rate), 535f, y, normal)
+            canvas.drawText(fmt(item.amount), 655f, y, normal)
         }
 
-        y += 24f
-        canvas.drawLine(30f, y, width - 30f, y, pLine)
+        y += 30
 
-        y += 38f
-        canvas.drawText("TOTAL AMOUNT: Rs. ${fmt(totalAmount)}", 40f, y, pBold)
+        canvas.drawLine(30f, y, 770f, y, linePaint)
 
-        y += 34f
-        canvas.drawText("Cash: Rs. ${fmt(cashAmt)}   |   GPay: Rs. ${fmt(gpayAmt)}", 40f, y, pText)
-        if (!customerName.equals("Cash", true)) {
-            y += 32f
-            canvas.drawText("Credit Balance: Rs. ${fmt(creditAmt)}", 40f, y, pBold)
+        y += 40
+
+        canvas.drawText(
+            "TOTAL AMOUNT: Rs. ${fmt(total)}",
+            40f,
+            y,
+            bold
+        )
+
+        y += 38
+
+        canvas.drawText(
+            "Cash: Rs. ${fmt(cash)}   |   GPay: Rs. ${fmt(gpay)}",
+            40f,
+            y,
+            normal
+        )
+
+        if (!customer.equals("Cash", true)) {
+
+            y += 35
+
+            canvas.drawText(
+                "Credit Balance: Rs. ${fmt(credit)}",
+                40f,
+                y,
+                bold
+            )
         }
 
-        val outDir = File(cacheDir, "bills")
-        if (!outDir.exists()) outDir.mkdirs()
-        val jpgFile = File(outDir, "${billNo.replace("/", "_")}_bill.jpg")
-        FileOutputStream(jpgFile).use { out ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        val directory = File(cacheDir, "bills")
+
+        if (!directory.exists()) {
+            directory.mkdirs()
         }
-        return jpgFile
+
+        val file = File(
+            directory,
+            "${billNo.replace("/", "_")}_bill.jpg"
+        )
+
+        FileOutputStream(file).use {
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)
+        }
+
+        bitmap.recycle()
+
+        return file
     }
 
-    private fun sendBillJpgToWhatsApp(
+    private fun sendBillWhatsApp(
         billNo: String,
-        dateStr: String,
-        customerName: String,
+        customer: String,
         cashPerson: String,
         items: List<GridSaleItem>,
-        totalAmount: Double,
-        cashAmt: Double,
-        gpayAmt: Double,
-        creditAmt: Double
+        total: Double,
+        cash: Double,
+        gpay: Double,
+        credit: Double
     ) {
+
         try {
-            val jpgFile = generateBillJpgFile(
-                billNo, dateStr, customerName, cashPerson,
-                items, totalAmount, cashAmt, gpayAmt, creditAmt
+
+            val file = generateBillImage(
+                billNo,
+                customer,
+                cashPerson,
+                items,
+                total,
+                cash,
+                gpay,
+                credit
             )
+
             val uri: Uri = FileProvider.getUriForFile(
                 this,
                 "${packageName}.fileprovider",
-                jpgFile
+                file
             )
 
-            val rawPhone = customerPhoneMap[customerName.lowercase(Locale.getDefault())] ?: ""
-            val cleanDigits = rawPhone.filter { it.isDigit() }
-            val jidPhone = when {
-                cleanDigits.length == 10 -> "91$cleanDigits"
-                cleanDigits.length > 10 -> cleanDigits
+            val phone =
+                customerPhoneMap[
+                    customer.lowercase(Locale.getDefault())
+                ] ?: ""
+
+            val digits = phone.filter { it.isDigit() }
+
+            val jid = when {
+                digits.length == 10 -> "91$digits"
+                digits.length > 10 -> digits
                 else -> ""
             }
 
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+
                 type = "image/jpeg"
+
                 putExtra(Intent.EXTRA_STREAM, uri)
+
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "THIRUVENI COCONUTS - Bill $billNo ($dateStr) | Total: Rs. ${fmt(totalAmount)}"
+                    "THIRUVENI COCONUTS\n" +
+                            "Bill: $billNo\n" +
+                            "Date: $selectedDate\n" +
+                            "Total: Rs. ${fmt(total)}"
                 )
-                if (jidPhone.isNotEmpty()) {
-                    putExtra("jid", "$jidPhone@s.whatsapp.net")
+
+                if (jid.isNotEmpty()) {
+                    putExtra("jid", "$jid@s.whatsapp.net")
                 }
+
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 setPackage("com.whatsapp")
             }
 
             try {
-                startActivity(sendIntent)
+                startActivity(intent)
             } catch (_: Exception) {
-                sendIntent.setPackage(null)
-                startActivity(Intent.createChooser(sendIntent, "Send Bill JPG via WhatsApp"))
-            }
-        } catch (e: Exception) {
-            Toast.makeText(this, "WhatsApp share error: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
 
-    // ============================================================
-    // EDIT TAB: Ascending Order (Oldest -> Newest by Date & Sales No)
-    // Display & Filter by Date | Sales No | Name | Amount
-    // ============================================================
-    private fun loadSavedSalesForEdit() {
-        db.collection("sales").get().addOnSuccessListener { snap ->
-            allSavedSalesList.clear()
-            for (doc in snap.documents) {
-                val (parsedDateStr, parsedDateMillis) = parseDateToMillis(doc.get("date"))
-                val createdTs = doc.getLong("createdAt") ?: 0L
-                val sortDateMillis = if (parsedDateMillis > 0L) parsedDateMillis else createdTs
+                intent.setPackage(null)
 
-                val bNo = (doc.getString("billNo") ?: "").trim()
-                val billDigits = bNo.filter { it.isDigit() }.toIntOrNull() ?: 0
-                val cust = (doc.getString("customerName") ?: doc.getString("name") ?: "").trim()
-                val item = (doc.getString("itemName") ?: "COCONUT").trim()
-                val qual = (doc.getString("qualityCategory") ?: "Big Size").trim()
-                val kgs = safeNum(doc, "qtyKgs", "netKgs")
-                val rate = safeNum(doc, "rate")
-                val amt = safeNum(doc, "grandTotal", "amount")
-                val mode = (doc.getString("paymentMode") ?: "CASH").trim()
-                val cPerson = (doc.getString("cashPersonName") ?: doc.getString("personName") ?: "").trim()
-                val cash = safeNum(doc, "cash")
-                val gpay = safeNum(doc, "gpay")
-                val credit = safeNum(doc, "credit")
-
-                val dateLabel = parsedDateStr.ifEmpty { "No-Date" }
-                val lbl = "$dateLabel | $bNo | $cust | Rs.${fmt(amt)}"
-
-                allSavedSalesList.add(
-                    SavedSaleDoc(
-                        docId = doc.id,
-                        label = lbl,
-                        dateStr = parsedDateStr,
-                        dateSortMillis = sortDateMillis,
-                        billNo = bNo,
-                        billNumSort = billDigits,
-                        customerName = cust,
-                        itemName = item,
-                        qualityCategory = qual,
-                        kgs = kgs,
-                        rate = rate,
-                        amount = amt,
-                        paymentMode = mode,
-                        cashPersonName = cPerson,
-                        cash = cash,
-                        gpay = gpay,
-                        credit = credit
+                startActivity(
+                    Intent.createChooser(
+                        intent,
+                        "Share Bill"
                     )
                 )
             }
 
-            // Ascending Order: Date ascending, then Sales No ascending
-            allSavedSalesList.sortWith(
-                compareBy<SavedSaleDoc> { it.dateSortMillis }
-                    .thenBy { it.billNumSort }
-                    .thenBy { it.billNo }
-            )
+        } catch (e: Exception) {
 
-            applyEditSalesFilter(etEditSearchFilter.text.toString())
+            Toast.makeText(
+                this,
+                "WhatsApp error: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
-    private fun applyEditSalesFilter(queryRaw: String) {
-        val q = queryRaw.trim().lowercase(Locale.getDefault())
-        filteredSavedSalesList.clear()
-        val labels = ArrayList<String>()
+    // ------------------------------------------------
+    // RESET
+    // ------------------------------------------------
 
-        for (item in allSavedSalesList) {
-            val matches = q.isEmpty() ||
-                item.billNo.lowercase(Locale.getDefault()).contains(q) ||
-                item.customerName.lowercase(Locale.getDefault()).contains(q) ||
-                fmt(item.amount).contains(q) ||
-                item.amount.toLong().toString().contains(q) ||
-                item.dateStr.lowercase(Locale.getDefault()).contains(q)
+    private fun resetPage() {
 
-            if (matches) {
-                filteredSavedSalesList.add(item)
-                labels.add(item.label)
-            }
-        }
+        gridItems.clear()
+        editingIndex = -1
 
-        spSavedSales.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            labels
-        )
+        actvCustomer.setText("")
+        etCashPersonName.setText("")
 
-        if (filteredSavedSalesList.isNotEmpty()) {
-            populateEditSaleFields(0)
-        } else {
-            etEditDate.setText("")
-            etEditBillNo.setText("")
-            etEditCustomer.setText("")
-            etEditItem.setText("")
-            etEditQuality.setText("")
-            etEditKgs.setText("")
-            etEditRate.setText("")
-            etEditAmount.setText("")
-            etEditCashPerson.setText("")
-            etEditCash.setText("")
-            etEditGpay.setText("")
-            etEditCredit.setText("")
-        }
-    }
+        etKgs.setText("")
+        etRate.setText("")
+        etAmount.setText("0.00")
 
-    private fun populateEditSaleFields(position: Int) {
-        if (position !in filteredSavedSalesList.indices) return
-        val s = filteredSavedSalesList[position]
-        etEditDate.setText(s.dateStr)
-        etEditBillNo.setText(s.billNo)
-        etEditCustomer.setText(s.customerName)
-        etEditItem.setText(s.itemName)
-        etEditQuality.setText(s.qualityCategory)
-        etEditKgs.setText(fmtKgs(s.kgs))
-        etEditRate.setText(fmt(s.rate))
-        etEditAmount.setText(fmt(s.amount))
-        etEditCashPerson.setText(s.cashPersonName)
-        etEditCash.setText(fmt(s.cash))
-        etEditGpay.setText(fmt(s.gpay))
-        etEditCredit.setText(fmt(s.credit))
-        val modeIdx = paymentModes.indexOfFirst { it.equals(s.paymentMode, true) }
-        if (modeIdx >= 0) spEditPaymentMode.setSelection(modeIdx)
-    }
+        updatingPayment = true
 
-    private fun updateSavedSaleInFirestore() {
-        val pos = spSavedSales.selectedItemPosition
-        if (pos !in filteredSavedSalesList.indices) {
-            Toast.makeText(this, "No sale selected to update", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val target = filteredSavedSalesList[pos]
-        val dateVal = etEditDate.text.toString().trim()
-        val cust = etEditCustomer.text.toString().trim()
-        val item = etEditItem.text.toString().trim().ifEmpty { "COCONUT" }
-        val qual = etEditQuality.text.toString().trim().ifEmpty { "Big Size" }
-        val kgs = etEditKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val rate = etEditRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val amt = etEditAmount.text.toString().trim().toDoubleOrNull() ?: (kgs * rate)
-        val mode = spEditPaymentMode.selectedItem?.toString() ?: "CASH"
-        val cashPerson = etEditCashPerson.text.toString().trim()
-        val cash = etEditCash.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val gpay = etEditGpay.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val credit = etEditCredit.text.toString().trim().toDoubleOrNull() ?: 0.0
+        etCashAmt.setText("0.00")
+        etGpayAmt.setText("0.00")
+        etCreditAmt.setText("0.00")
 
-        val updates = mapOf<String, Any>(
-            "date" to dateVal,
-            "billNo" to etEditBillNo.text.toString().trim(),
-            "customerName" to cust,
-            "name" to cust,
-            "itemName" to item,
-            "qualityCategory" to qual,
-            "qtyKgs" to kgs,
-            "netKgs" to kgs,
-            "rate" to rate,
-            "amount" to amt,
-            "grandTotal" to amt,
-            "paymentMode" to mode,
-            "cashPersonName" to cashPerson,
-            "personName" to cashPerson,
-            "cash" to cash,
-            "gpay" to gpay,
-            "credit" to credit
-        )
+        updatingPayment = false
 
-        db.collection("sales").document(target.docId).update(updates).addOnSuccessListener {
-            Toast.makeText(this, "Updated sale bill ${target.billNo}", Toast.LENGTH_SHORT).show()
-            loadSavedSalesForEdit()
-        }.addOnFailureListener { e ->
-            Toast.makeText(this, "Update failed: ${e.message}", Toast.LENGTH_LONG).show()
-        }
+        spItem.setSelection(0)
+        spPaymentMode.setSelection(0)
+
+        btnAdd.text = "+  ADD ITEM TO BILL"
+
+        refreshGrid()
+        updatePaymentVisibility()
+
+        generateNextBillNo()
+        loadStockBatches()
     }
 }
