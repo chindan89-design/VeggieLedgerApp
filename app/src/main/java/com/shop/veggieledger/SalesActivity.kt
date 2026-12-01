@@ -101,7 +101,7 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llCreditBox: LinearLayout
     private lateinit var etCreditAmt: EditText
 
-    // Edit Bill Tab (Stock ID Descending + Delete Option)
+    // Edit Bill Tab (Stock ID Descending + Saved Sale Record Descending + Delete Option)
     private lateinit var spEditStockId: Spinner
     private lateinit var tvEditStockInfo: TextView
     private lateinit var spSavedSales: Spinner
@@ -149,6 +149,9 @@ class SalesActivity : AppCompatActivity() {
     data class SavedSaleRow(
         val docId: String,
         val stockId: String,
+        val billNo: String,
+        val billNumberInt: Int,
+        val createdAtMs: Long,
         val label: String,
         val customerName: String,
         val itemName: String,
@@ -1204,7 +1207,7 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(payWatcher)
         etGpayAmt.addTextChangedListener(payWatcher)
 
-        // EDIT BILL VIEW (Stock ID Descending + Delete Option)
+        // EDIT BILL VIEW (Stock ID Descending + Saved Sale Record Descending + Delete Option)
         llEditBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -1254,7 +1257,7 @@ class SalesActivity : AppCompatActivity() {
         }
         llEditBillView.addView(tvEditStockInfo)
 
-        addEditLabel(llEditBillView, "Select Saved Sale Record")
+        addEditLabel(llEditBillView, "Select Saved Sale Record (Descending Order)")
         spSavedSales = Spinner(this).apply {
             background = roundBg(fieldTint, 10, borderBlue, 1)
             minimumHeight = dp(44)
@@ -2233,13 +2236,23 @@ class SalesActivity : AppCompatActivity() {
         }
     }
 
+    private fun sortSavedSalesDescending(rows: MutableList<SavedSaleRow>) {
+        rows.sortWith(
+            compareByDescending<SavedSaleRow> { it.billNumberInt }
+                .thenByDescending { it.createdAtMs }
+                .thenByDescending { it.billNo }
+        )
+    }
+
     private fun loadSavedSalesForEdit() {
         db.collection("sales")
             .get()
             .addOnSuccessListener { snap ->
                 allSavedSales.clear()
                 for (doc in snap.documents) {
-                    val bNo = doc.getString("billNo") ?: ""
+                    val bNo = (doc.getString("billNo") ?: "").trim()
+                    val bNum = bNo.filter { it.isDigit() }.toIntOrNull() ?: 0
+                    val createdMs = doc.getLong("createdAt") ?: 0L
                     val cust = doc.getString("customerName") ?: doc.getString("name") ?: ""
                     val item = doc.getString("itemName") ?: "COCONUT"
                     val qual = doc.getString("qualityCategory") ?: doc.getString("coconutType") ?: "Big"
@@ -2256,6 +2269,9 @@ class SalesActivity : AppCompatActivity() {
                         SavedSaleRow(
                             docId = doc.id,
                             stockId = sId,
+                            billNo = bNo,
+                            billNumberInt = bNum,
+                            createdAtMs = createdMs,
                             label = lbl,
                             customerName = cust,
                             itemName = item,
@@ -2270,6 +2286,7 @@ class SalesActivity : AppCompatActivity() {
                         )
                     )
                 }
+                sortSavedSalesDescending(allSavedSales)
                 filterSavedSalesBySelectedStock(spEditStockId.selectedItemPosition)
             }
     }
@@ -2291,6 +2308,7 @@ class SalesActivity : AppCompatActivity() {
             }
         }
 
+        sortSavedSalesDescending(filteredSavedSales)
         val labels = filteredSavedSales.map { it.label }
         spSavedSales.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         if (filteredSavedSales.isNotEmpty()) {
