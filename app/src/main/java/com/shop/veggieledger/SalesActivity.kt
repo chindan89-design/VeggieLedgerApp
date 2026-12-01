@@ -43,19 +43,16 @@ class SalesActivity : AppCompatActivity() {
 
     private val db = FirebaseFirestore.getInstance()
 
-    // Mode Switcher
     private lateinit var btnTabNewBill: TextView
     private lateinit var btnTabEditBill: TextView
     private lateinit var llNewBillView: LinearLayout
     private lateinit var llEditBillView: LinearLayout
 
-    // Top Form Fields
     private lateinit var etSalesDate: EditText
     private lateinit var etBillNo: EditText
     private lateinit var actvCustomer: AutoCompleteTextView
     private lateinit var tvCustomerOutstanding: TextView
 
-    // 3 Payment Cards (Cash | GPay | Credit)
     private lateinit var cardPayCash: LinearLayout
     private lateinit var cardPayGpay: LinearLayout
     private lateinit var cardPayCredit: LinearLayout
@@ -66,30 +63,34 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etCreditAmt: EditText
     private lateinit var etCreditRef: EditText
 
-    // Item & Line Entry Fields
     private lateinit var spItem: Spinner
     private lateinit var spStockBatch: Spinner
     private lateinit var tvStockInfoBanner: TextView
     private lateinit var llQualityRow: LinearLayout
     private lateinit var spCoconutQuality: Spinner
     private lateinit var tvQualityHint: TextView
+
+    // Bags section shown ONLY for non-COCONUT items (e.g., Onion, Tomato, Potato)
+    private lateinit var llBagsCardRow: LinearLayout
+    private lateinit var etQtyBags: EditText
+    private lateinit var tvBagChargeHint: TextView
+
     private lateinit var etRatePerKg: EditText
     private lateinit var etQtyKgs: EditText
     private lateinit var etLineAmount: EditText
     private lateinit var btnAddItemToBill: Button
 
-    // Added Items & Sales Summary
     private lateinit var llAddedItemsRows: LinearLayout
     private lateinit var tvSummaryItems: TextView
     private lateinit var tvSummaryQty: TextView
     private lateinit var tvSummaryAmount: TextView
     private lateinit var tvGrandTotal: TextView
 
-    // Edit Bill Section
     private lateinit var spSavedSales: Spinner
     private lateinit var etEditCustomer: EditText
     private lateinit var etEditItem: EditText
     private lateinit var etEditQuality: EditText
+    private lateinit var etEditBags: EditText
     private lateinit var etEditKgs: EditText
     private lateinit var etEditRate: EditText
     private lateinit var etEditAmount: EditText
@@ -97,7 +98,6 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etEditGpay: EditText
     private lateinit var etEditCredit: EditText
 
-    // Bottom Buttons
     private lateinit var btnPrintBill: Button
     private lateinit var btnSaveSales: Button
     private lateinit var btnClear: Button
@@ -117,6 +117,8 @@ class SalesActivity : AppCompatActivity() {
         var itemName: String,
         var qualityCategory: String,
         var stockId: String,
+        var bags: Int,
+        var bagCharges: Double,
         var kgs: Double,
         var rate: Double,
         var amount: Double,
@@ -129,6 +131,7 @@ class SalesActivity : AppCompatActivity() {
         val customerName: String,
         val itemName: String,
         val qualityCategory: String,
+        val bags: Int,
         val kgs: Double,
         val rate: Double,
         val amount: Double,
@@ -146,7 +149,7 @@ class SalesActivity : AppCompatActivity() {
     private val customerPhoneMap = HashMap<String, String>()
     private val customerOutstandingMap = HashMap<String, Double>()
 
-    private val itemOptions = listOf("COCONUT", "Tomato", "Onion", "Potato")
+    private val itemOptions = listOf("COCONUT", "Onion", "Tomato", "Potato")
     private val coconutQualities = listOf(
         "Big Size",
         "Medium Size",
@@ -157,23 +160,25 @@ class SalesActivity : AppCompatActivity() {
         "Azhugal"
     )
 
+    private val bagRatePerBag = 10.0
+
     private var selectedDateStr = ""
     private var editingGridIndex = -1
     private var isUpdatingPayment = false
     private var activePaymentCardMode = "CASH"
 
-    private val headerBlue = Color.parseColor("#1D4ED8")
-    private val headerDarkBlue = Color.parseColor("#1E3A8A")
-    private val pageBg = Color.parseColor("#EFF6FF")
+    private val headerBlue = Color.parseColor("#1E40AF")
+    private val headerDarkBlue = Color.parseColor("#172554")
+    private val pageBg = Color.parseColor("#F1F5F9")
     private val cardWhite = Color.parseColor("#FFFFFF")
-    private val fieldTint = Color.parseColor("#E0F2FE")
-    private val borderBlue = Color.parseColor("#93C5FD")
+    private val fieldTint = Color.parseColor("#EFF6FF")
+    private val borderBlue = Color.parseColor("#BFDBFE")
     private val borderGray = Color.parseColor("#CBD5E1")
     private val inkDark = Color.parseColor("#0F172A")
     private val inkMuted = Color.parseColor("#475569")
-    private val greenBtn = Color.parseColor("#16A34A")
-    private val purpleBtn = Color.parseColor("#7E22CE")
-    private val orangeBtn = Color.parseColor("#EA580C")
+    private val greenBtn = Color.parseColor("#15803D")
+    private val purpleBtn = Color.parseColor("#6D28D9")
+    private val orangeBtn = Color.parseColor("#D97706")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -203,6 +208,7 @@ class SalesActivity : AppCompatActivity() {
         loadStockBatches()
         generateNextBillNo()
         selectPaymentCard("CASH")
+        updateItemTypeVisibility()
         updatePaymentFieldVisibility()
         refreshGrid()
     }
@@ -279,9 +285,45 @@ class SalesActivity : AppCompatActivity() {
         return name.isEmpty() || name.equals("Cash", ignoreCase = true)
     }
 
+    private fun isCoconutSelected(): Boolean {
+        val selected = spItem.selectedItem?.toString() ?: "COCONUT"
+        return selected.equals("COCONUT", ignoreCase = true)
+    }
+
+    private fun computeLineAmount(): Double {
+        val kgs = etQtyKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val baseItemAmt = kgs * rate
+        if (isCoconutSelected()) {
+            return baseItemAmt
+        }
+        val bags = etQtyBags.text.toString().trim().toIntOrNull() ?: 0
+        val bagAmt = bags * bagRatePerBag
+        return baseItemAmt + bagAmt
+    }
+
+    private fun recalculateLineAmountField() {
+        if (!::etLineAmount.isInitialized) return
+        etLineAmount.setText(fmtPlain(computeLineAmount()))
+    }
+
+    private fun updateItemTypeVisibility() {
+        if (!::llQualityRow.isInitialized || !::llBagsCardRow.isInitialized) return
+        if (isCoconutSelected()) {
+            llQualityRow.visibility = View.VISIBLE
+            llBagsCardRow.visibility = View.GONE
+            etQtyBags.setText("0")
+        } else {
+            llQualityRow.visibility = View.GONE
+            llBagsCardRow.visibility = View.VISIBLE
+        }
+        recalculateLineAmountField()
+        filterBatches()
+    }
+
     private fun roundBg(
         fillColor: Int,
-        radiusDp: Int = 10,
+        radiusDp: Int = 12,
         strokeColor: Int = Color.TRANSPARENT,
         strokeDp: Int = 1
     ): GradientDrawable {
@@ -299,15 +341,45 @@ class SalesActivity : AppCompatActivity() {
         return EditText(this).apply {
             hint = hintText
             inputType = flags
-            textSize = 13f
+            textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
-            background = roundBg(if (tinted) fieldTint else cardWhite, 8, borderGray, 1)
-            setPadding(dp(9), dp(7), dp(9), dp(7))
-            minHeight = dp(38)
+            background = roundBg(if (tinted) fieldTint else cardWhite, 9, if (tinted) borderBlue else borderGray, 1)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            minHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+    }
+
+    private fun makeVerticalEdit(hintText: String, flags: Int, tinted: Boolean = false): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            inputType = flags
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setHintTextColor(inkMuted)
+            background = roundBg(if (tinted) fieldTint else cardWhite, 10, if (tinted) borderBlue else borderGray, 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minHeight = dp(44)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+    }
+
+    private fun addEditLabel(parent: LinearLayout, labelText: String) {
+        parent.addView(TextView(this).apply {
+            text = labelText
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkMuted)
+            setPadding(2, 0, 0, dp(4))
+        })
     }
 
     private fun makeFieldCard(
@@ -318,9 +390,9 @@ class SalesActivity : AppCompatActivity() {
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 12, borderBlue, 1)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            elevation = dp(1).toFloat()
+            background = roundBg(cardWhite, 14, borderBlue, 1)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            elevation = dp(2).toFloat()
 
             val topRow = LinearLayout(this@SalesActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -333,12 +405,12 @@ class SalesActivity : AppCompatActivity() {
                 }
             }
             topRow.addView(TextView(this@SalesActivity).apply {
-                text = "▪"
-                textSize = 14f
+                text = "●"
+                textSize = 10f
                 setTextColor(headerBlue)
                 gravity = Gravity.CENTER
-                background = roundBg(fieldTint, 7, borderBlue, 1)
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                background = roundBg(fieldTint, 99, borderBlue, 1)
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                     marginEnd = dp(6)
                 }
             })
@@ -361,24 +433,24 @@ class SalesActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(9)
             }
             (leftView.layoutParams as? LinearLayout.LayoutParams)?.let {
                 it.width = 0
                 it.weight = 1f
-                it.marginEnd = dp(4)
+                it.marginEnd = dp(5)
             } ?: run {
                 leftView.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(4)
+                    marginEnd = dp(5)
                 }
             }
             (rightView.layoutParams as? LinearLayout.LayoutParams)?.let {
                 it.width = 0
                 it.weight = 1f
-                it.marginStart = dp(4)
+                it.marginStart = dp(5)
             } ?: run {
                 rightView.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(4)
+                    marginStart = dp(5)
                 }
             }
             addView(leftView)
@@ -395,8 +467,11 @@ class SalesActivity : AppCompatActivity() {
         val topHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(headerBlue)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(headerDarkBlue, headerBlue)
+            )
+            setPadding(dp(14), dp(13), dp(14), dp(13))
             elevation = dp(4).toFloat()
         }
         topHeader.addView(TextView(this).apply {
@@ -424,9 +499,13 @@ class SalesActivity : AppCompatActivity() {
 
         topHeader.addView(TextView(this).apply {
             text = "🏠"
-            textSize = 20f
+            textSize = 18f
             setTextColor(Color.WHITE)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            gravity = Gravity.CENTER
+            background = roundBg(Color.parseColor("#2563EB"), 10, Color.parseColor("#93C5FD"), 1)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginEnd = dp(6)
+            }
             setOnClickListener {
                 startActivity(Intent(this@SalesActivity, DashboardActivity::class.java))
                 finish()
@@ -434,10 +513,11 @@ class SalesActivity : AppCompatActivity() {
         })
         topHeader.addView(TextView(this).apply {
             text = "⋮"
-            textSize = 22f
+            textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(dp(6), dp(4), dp(4), dp(4))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(36))
         })
         rootContainer.addView(topHeader)
 
@@ -454,8 +534,9 @@ class SalesActivity : AppCompatActivity() {
 
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = roundBg(cardWhite, 12, borderBlue, 1)
+            background = roundBg(cardWhite, 14, borderBlue, 1)
             setPadding(dp(4), dp(4), dp(4), dp(4))
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -469,7 +550,7 @@ class SalesActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = roundBg(headerBlue, 9)
+            background = roundBg(headerBlue, 11)
             setPadding(dp(8), dp(10), dp(8), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(3)
@@ -482,7 +563,7 @@ class SalesActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextColor(inkDark)
-            background = roundBg(Color.TRANSPARENT, 9)
+            background = roundBg(Color.TRANSPARENT, 11)
             setPadding(dp(8), dp(10), dp(8), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(3)
@@ -510,8 +591,8 @@ class SalesActivity : AppCompatActivity() {
             text = "📅"
             textSize = 16f
             gravity = Gravity.CENTER
-            background = roundBg(fieldTint, 8, borderBlue, 1)
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+            background = roundBg(fieldTint, 9, borderBlue, 1)
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
                 marginStart = dp(6)
             }
             setOnClickListener { etSalesDate.performClick() }
@@ -539,11 +620,11 @@ class SalesActivity : AppCompatActivity() {
         actvCustomer = AutoCompleteTextView(this).apply {
             hint = "Search Customer / Cash..."
             threshold = 1
-            textSize = 12.5f
+            textSize = 13f
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
-            background = roundBg(cardWhite, 8, borderGray, 1)
-            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = roundBg(cardWhite, 9, borderGray, 1)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
             minHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { showDropDown() }
@@ -604,7 +685,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setText("0.00")
             gravity = Gravity.CENTER
-            background = roundBg(fieldTint, 6, borderGray, 1)
+            background = roundBg(fieldTint, 7, borderBlue, 1)
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         etCashPersonName = EditText(this).apply {
@@ -614,7 +695,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
             gravity = Gravity.CENTER
-            background = roundBg(cardWhite, 6, borderGray, 1)
+            background = roundBg(cardWhite, 7, borderGray, 1)
             setPadding(dp(4), dp(5), dp(4), dp(5))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -635,7 +716,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setText("0.00")
             gravity = Gravity.CENTER
-            background = roundBg(fieldTint, 6, borderGray, 1)
+            background = roundBg(fieldTint, 7, borderBlue, 1)
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         etGpayRef = EditText(this).apply {
@@ -645,7 +726,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
             gravity = Gravity.CENTER
-            background = roundBg(cardWhite, 6, borderGray, 1)
+            background = roundBg(cardWhite, 7, borderGray, 1)
             setPadding(dp(4), dp(5), dp(4), dp(5))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -666,7 +747,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setText("0.00")
             gravity = Gravity.CENTER
-            background = roundBg(fieldTint, 6, borderGray, 1)
+            background = roundBg(fieldTint, 7, borderBlue, 1)
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         etCreditRef = EditText(this).apply {
@@ -676,7 +757,7 @@ class SalesActivity : AppCompatActivity() {
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
             gravity = Gravity.CENTER
-            background = roundBg(cardWhite, 6, borderGray, 1)
+            background = roundBg(cardWhite, 7, borderGray, 1)
             setPadding(dp(4), dp(5), dp(4), dp(5))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -695,6 +776,7 @@ class SalesActivity : AppCompatActivity() {
 
         llNewBillView.addView(twoColRow(customerCard, payCardsStrip))
 
+        // Row 3: Item * (Default COCONUT) | Rate / Kg *
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
@@ -702,14 +784,12 @@ class SalesActivity : AppCompatActivity() {
                 itemOptions
             )
             setSelection(0)
-            background = roundBg(cardWhite, 8, borderGray, 1)
+            background = roundBg(cardWhite, 9, borderGray, 1)
             minimumHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val isCoco = itemOptions[position].equals("COCONUT", true)
-                    llQualityRow.visibility = if (isCoco) View.VISIBLE else View.GONE
-                    filterBatches()
+                    updateItemTypeVisibility()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
@@ -732,8 +812,9 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
+        // Row 4: Stock Batch | Coconut Quality (for COCONUT) OR Bags (for Onion / Potato / Tomato)
         spStockBatch = Spinner(this).apply {
-            background = roundBg(fieldTint, 8, borderBlue, 1)
+            background = roundBg(fieldTint, 9, borderBlue, 1)
             minimumHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -757,7 +838,7 @@ class SalesActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 coconutQualities
             )
-            background = roundBg(cardWhite, 8, borderGray, 1)
+            background = roundBg(cardWhite, 9, borderGray, 1)
             minimumHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -768,7 +849,7 @@ class SalesActivity : AppCompatActivity() {
             }
         }
         tvQualityHint = TextView(this).apply {
-            text = "Quality: Big Size"
+            text = "Quality: Big Size (KGs x Rate only)"
             textSize = 10.5f
             setTextColor(inkMuted)
             setPadding(2, dp(3), 0, 0)
@@ -776,10 +857,75 @@ class SalesActivity : AppCompatActivity() {
         llQualityRow.addView(spCoconutQuality)
         llQualityRow.addView(tvQualityHint)
 
+        // Bags input for Onion / Tomato / Potato (Bags x 10 added to total)
+        llBagsCardRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        etQtyBags = EditText(this).apply {
+            hint = "No. of Bags"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setHintTextColor(inkMuted)
+            setText("0")
+            background = roundBg(fieldTint, 9, borderBlue, 1)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            minHeight = dp(38)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        tvBagChargeHint = TextView(this).apply {
+            text = "Bag Charge: 1 Bag x ₹10 = ₹10"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#166534"))
+            setPadding(2, dp(3), 0, 0)
+        }
+        llBagsCardRow.addView(etQtyBags)
+        llBagsCardRow.addView(tvBagChargeHint)
+
+        val rightDynamicCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 14, borderBlue, 1)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            elevation = dp(2).toFloat()
+
+            val topRow = LinearLayout(this@SalesActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            topRow.addView(TextView(this@SalesActivity).apply {
+                text = "●"
+                textSize = 10f
+                setTextColor(headerBlue)
+                gravity = Gravity.CENTER
+                background = roundBg(fieldTint, 99, borderBlue, 1)
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                    marginEnd = dp(6)
+                }
+            })
+            topRow.addView(TextView(this@SalesActivity).apply {
+                text = "Quality / Bags (x₹10)"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(inkDark)
+            })
+            addView(topRow)
+            addView(llQualityRow)
+            addView(llBagsCardRow)
+        }
+
         llNewBillView.addView(
             twoColRow(
                 makeFieldCard("Stock Batch", false, stockWrap),
-                makeFieldCard("Coconut Quality", false, llQualityRow)
+                rightDynamicCard
             )
         )
 
@@ -787,18 +933,19 @@ class SalesActivity : AppCompatActivity() {
             text = "Available Stock: Loading..."
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1E3A8A"))
-            background = roundBg(fieldTint, 8, borderBlue, 1)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setTextColor(headerDarkBlue)
+            background = roundBg(fieldTint, 10, borderBlue, 1)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(9)
             }
         }
         llNewBillView.addView(tvStockInfoBanner)
 
+        // Row 5: Qty (Kgs) * | Amount
         etQtyKgs = makeSmallEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val qtyWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -824,22 +971,22 @@ class SalesActivity : AppCompatActivity() {
         val lineCalcWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val kgs = etQtyKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-                val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
-                etLineAmount.setText(fmtPlain(kgs * rate))
+                recalculateLineAmountField()
             }
             override fun afterTextChanged(s: Editable?) {}
         }
         etQtyKgs.addTextChangedListener(lineCalcWatcher)
         etRatePerKg.addTextChangedListener(lineCalcWatcher)
+        etQtyBags.addTextChangedListener(lineCalcWatcher)
 
         btnAddItemToBill = Button(this).apply {
             text = "⊕   Add Item to Sales Bill"
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = roundBg(greenBtn, 10)
-            minHeight = dp(46)
+            background = roundBg(greenBtn, 12)
+            minHeight = dp(48)
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -851,9 +998,10 @@ class SalesActivity : AppCompatActivity() {
         }
         llNewBillView.addView(btnAddItemToBill)
 
+        // ADDED ITEMS CARD
         val addedCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 12, borderBlue, 1)
+            background = roundBg(cardWhite, 14, borderBlue, 1)
             setPadding(0, 0, 0, dp(8))
             elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
@@ -866,7 +1014,7 @@ class SalesActivity : AppCompatActivity() {
         addedCard.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(headerDarkBlue)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             addView(TextView(this@SalesActivity).apply {
                 text = "📋  Added Items"
                 textSize = 14f
@@ -883,7 +1031,7 @@ class SalesActivity : AppCompatActivity() {
         }
         val tableHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(fieldTint)
+            background = roundBg(fieldTint, 8, borderBlue, 1)
             setPadding(dp(6), dp(8), dp(6), dp(8))
         }
         val cols = listOf("#", "Item", "Qty (Kgs)", "Rate", "Amount", "Action")
@@ -896,10 +1044,10 @@ class SalesActivity : AppCompatActivity() {
                 gravity = if (c == "#" || c == "Item") Gravity.START else Gravity.CENTER
                 minimumWidth = when (c) {
                     "#" -> dp(30)
-                    "Item" -> dp(95)
-                    "Qty (Kgs)" -> dp(82)
+                    "Item" -> dp(105)
+                    "Qty (Kgs)" -> dp(88)
                     "Rate" -> dp(72)
-                    "Amount" -> dp(82)
+                    "Amount" -> dp(86)
                     else -> dp(86)
                 }
             })
@@ -914,9 +1062,10 @@ class SalesActivity : AppCompatActivity() {
         addedCard.addView(hScroll)
         llNewBillView.addView(addedCard)
 
+        // SALES SUMMARY CARD
         val summaryCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 12, borderBlue, 1)
+            background = roundBg(cardWhite, 14, borderBlue, 1)
             setPadding(0, 0, 0, dp(10))
             elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
@@ -929,7 +1078,7 @@ class SalesActivity : AppCompatActivity() {
         summaryCard.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(headerDarkBlue)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             addView(TextView(this@SalesActivity).apply {
                 text = "📊  Sales Summary"
                 textSize = 14f
@@ -983,7 +1132,7 @@ class SalesActivity : AppCompatActivity() {
         val rightTotalBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundBg(Color.parseColor("#DCFCE7"), 10, Color.parseColor("#86EFAC"), 1)
+            background = roundBg(Color.parseColor("#DCFCE7"), 12, Color.parseColor("#86EFAC"), 1)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
         }
@@ -1022,11 +1171,13 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(payWatcher)
         etGpayAmt.addTextChangedListener(payWatcher)
 
+        // EDIT BILL VIEW
         llEditBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = roundBg(cardWhite, 12, borderBlue, 1)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = roundBg(cardWhite, 14, borderBlue, 1)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1036,19 +1187,19 @@ class SalesActivity : AppCompatActivity() {
         }
         llEditBillView.addView(TextView(this).apply {
             text = "Select Saved Sale Record"
-            textSize = 13f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
             setPadding(0, 0, 0, dp(6))
         })
         spSavedSales = Spinner(this).apply {
-            background = roundBg(fieldTint, 8, borderBlue, 1)
-            minimumHeight = dp(42)
+            background = roundBg(fieldTint, 10, borderBlue, 1)
+            minimumHeight = dp(44)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(12)
             }
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -1059,29 +1210,58 @@ class SalesActivity : AppCompatActivity() {
         }
         llEditBillView.addView(spSavedSales)
 
-        etEditCustomer = makeSmallEdit("Customer Name", InputType.TYPE_CLASS_TEXT)
-        etEditItem = makeSmallEdit("Item", InputType.TYPE_CLASS_TEXT)
-        etEditQuality = makeSmallEdit("Quality", InputType.TYPE_CLASS_TEXT)
-        etEditKgs = makeSmallEdit("Kgs", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        etEditRate = makeSmallEdit("Rate", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        etEditAmount = makeSmallEdit("Amount", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tinted = true)
-        etEditCash = makeSmallEdit("Cash", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        etEditGpay = makeSmallEdit("GPay", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
-        etEditCredit = makeSmallEdit("Credit", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        addEditLabel(llEditBillView, "Customer Name")
+        etEditCustomer = makeVerticalEdit("Customer Name", InputType.TYPE_CLASS_TEXT)
+        llEditBillView.addView(etEditCustomer)
 
-        for (v in listOf(etEditCustomer, etEditItem, etEditQuality, etEditKgs, etEditRate, etEditAmount, etEditCash, etEditGpay, etEditCredit)) {
-            (v.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = dp(6)
-            llEditBillView.addView(v)
-        }
+        addEditLabel(llEditBillView, "Item Name")
+        etEditItem = makeVerticalEdit("Item", InputType.TYPE_CLASS_TEXT)
+        llEditBillView.addView(etEditItem)
+
+        addEditLabel(llEditBillView, "Coconut Quality")
+        etEditQuality = makeVerticalEdit("Quality", InputType.TYPE_CLASS_TEXT)
+        llEditBillView.addView(etEditQuality)
+
+        addEditLabel(llEditBillView, "Bags")
+        etEditBags = makeVerticalEdit("Bags", InputType.TYPE_CLASS_NUMBER)
+        llEditBillView.addView(etEditBags)
+
+        addEditLabel(llEditBillView, "Quantity (Kgs)")
+        etEditKgs = makeVerticalEdit("Kgs", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        llEditBillView.addView(etEditKgs)
+
+        addEditLabel(llEditBillView, "Rate / Kg")
+        etEditRate = makeVerticalEdit("Rate", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        llEditBillView.addView(etEditRate)
+
+        addEditLabel(llEditBillView, "Amount")
+        etEditAmount = makeVerticalEdit("Amount", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tinted = true)
+        llEditBillView.addView(etEditAmount)
+
+        addEditLabel(llEditBillView, "Cash")
+        etEditCash = makeVerticalEdit("Cash", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        llEditBillView.addView(etEditCash)
+
+        addEditLabel(llEditBillView, "GPay")
+        etEditGpay = makeVerticalEdit("GPay", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        llEditBillView.addView(etEditGpay)
+
+        addEditLabel(llEditBillView, "Credit")
+        etEditCredit = makeVerticalEdit("Credit", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        llEditBillView.addView(etEditCredit)
 
         llEditBillView.addView(Button(this).apply {
-            text = "Update Saved Sale"
+            text = "UPDATE SAVED SALE"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = roundBg(headerBlue, 10)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
             }
             setOnClickListener { updateSavedSaleRecord() }
         })
@@ -1100,7 +1280,7 @@ class SalesActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = roundBg(purpleBtn, 10)
+            background = roundBg(purpleBtn, 12)
             minHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {
                 marginEnd = dp(5)
@@ -1114,7 +1294,7 @@ class SalesActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = roundBg(greenBtn, 10)
+            background = roundBg(greenBtn, 12)
             minHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f).apply {
                 marginStart = dp(3)
@@ -1129,7 +1309,7 @@ class SalesActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = roundBg(orangeBtn, 10)
+            background = roundBg(orangeBtn, 12)
             minHeight = dp(52)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f).apply {
                 marginStart = dp(5)
@@ -1155,8 +1335,9 @@ class SalesActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = roundBg(cardWhite, 10, borderBlue, 1)
+            background = roundBg(cardWhite, 12, borderBlue, 1)
             setPadding(dp(4), dp(4), dp(4), dp(6))
+            elevation = dp(1).toFloat()
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(2)
                 marginEnd = dp(2)
@@ -1169,7 +1350,7 @@ class SalesActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                background = roundBg(headerDarkBlue, 6)
+                background = roundBg(headerDarkBlue, 7)
                 setPadding(dp(2), dp(3), dp(2), dp(3))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             })
@@ -1192,19 +1373,19 @@ class SalesActivity : AppCompatActivity() {
         activePaymentCardMode = mode
         cardPayCash.background = roundBg(
             if (mode == "CASH") fieldTint else cardWhite,
-            10,
+            12,
             if (mode == "CASH") headerBlue else borderBlue,
             if (mode == "CASH") 2 else 1
         )
         cardPayGpay.background = roundBg(
             if (mode == "GPAY") fieldTint else cardWhite,
-            10,
+            12,
             if (mode == "GPAY") headerBlue else borderBlue,
             if (mode == "GPAY") 2 else 1
         )
         cardPayCredit.background = roundBg(
             if (mode == "CREDIT") fieldTint else cardWhite,
-            10,
+            12,
             if (mode == "CREDIT") headerBlue else borderBlue,
             if (mode == "CREDIT") 2 else 1
         )
@@ -1215,17 +1396,17 @@ class SalesActivity : AppCompatActivity() {
             llNewBillView.visibility = View.GONE
             llEditBillView.visibility = View.VISIBLE
             btnTabEditBill.setTextColor(Color.WHITE)
-            btnTabEditBill.background = roundBg(headerBlue, 9)
+            btnTabEditBill.background = roundBg(headerBlue, 11)
             btnTabNewBill.setTextColor(inkDark)
-            btnTabNewBill.background = roundBg(Color.TRANSPARENT, 9)
+            btnTabNewBill.background = roundBg(Color.TRANSPARENT, 11)
             loadSavedSalesForEdit()
         } else {
             llNewBillView.visibility = View.VISIBLE
             llEditBillView.visibility = View.GONE
             btnTabNewBill.setTextColor(Color.WHITE)
-            btnTabNewBill.background = roundBg(headerBlue, 9)
+            btnTabNewBill.background = roundBg(headerBlue, 11)
             btnTabEditBill.setTextColor(inkDark)
-            btnTabEditBill.background = roundBg(Color.TRANSPARENT, 9)
+            btnTabEditBill.background = roundBg(Color.TRANSPARENT, 11)
         }
     }
 
@@ -1407,7 +1588,9 @@ class SalesActivity : AppCompatActivity() {
         if (b.rate > 0.0 && etRatePerKg.text.toString().isBlank()) {
             etRatePerKg.setText(fmtPlain(b.rate))
         }
-        applyQualityHint()
+        if (b.itemName.equals("COCONUT", true)) {
+            applyQualityHint()
+        }
     }
 
     private fun applyQualityHint() {
@@ -1446,15 +1629,19 @@ class SalesActivity : AppCompatActivity() {
     private fun addOrUpdateGridItem() {
         val kgs = etQtyKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val amt = etLineAmount.text.toString().trim().toDoubleOrNull() ?: (kgs * rate)
+        val itemName = spItem.selectedItem?.toString() ?: "COCONUT"
+        val isCoco = itemName.equals("COCONUT", true)
+
+        val bags = if (isCoco) 0 else (etQtyBags.text.toString().trim().toIntOrNull() ?: 0)
+        val bagCharges = if (isCoco) 0.0 else (bags * bagRatePerBag)
+        val amt = (kgs * rate) + bagCharges
 
         if (kgs <= 0.0 || rate <= 0.0 || amt <= 0.0) {
             Toast.makeText(this, "Enter valid Qty (Kgs) and Rate / Kg", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val itemName = spItem.selectedItem?.toString() ?: "COCONUT"
-        val quality = if (itemName.equals("COCONUT", true)) {
+        val quality = if (isCoco) {
             spCoconutQuality.selectedItem?.toString() ?: "Big Size"
         } else {
             "Standard"
@@ -1465,6 +1652,8 @@ class SalesActivity : AppCompatActivity() {
             itemName = itemName,
             qualityCategory = quality,
             stockId = batch?.id ?: "",
+            bags = bags,
+            bagCharges = bagCharges,
             kgs = kgs,
             rate = rate,
             amount = amt,
@@ -1479,6 +1668,7 @@ class SalesActivity : AppCompatActivity() {
             gridItems.add(rowObj)
         }
 
+        etQtyBags.setText("0")
         etQtyKgs.setText("")
         etRatePerKg.setText("")
         etLineAmount.setText("0.00")
@@ -1534,11 +1724,17 @@ class SalesActivity : AppCompatActivity() {
                     "${rowItem.itemName}\n[${rowItem.paymentTag}]"
                 }
 
+                val qtyCellText = if (!rowItem.itemName.equals("COCONUT", true) && rowItem.bags > 0) {
+                    "${rowItem.bags} Bags\n(${fmtKgs(rowItem.kgs)} Kg)"
+                } else {
+                    fmtKgs(rowItem.kgs)
+                }
+
                 row.addView(cell((idx + 1).toString(), 30, true, inkDark, Gravity.START))
-                row.addView(cell(itemLabel, 95, true, headerDarkBlue, Gravity.START))
-                row.addView(cell(fmtKgs(rowItem.kgs), 82))
+                row.addView(cell(itemLabel, 105, true, headerDarkBlue, Gravity.START))
+                row.addView(cell(qtyCellText, 88))
                 row.addView(cell("₹${fmtPlain(rowItem.rate)}", 72))
-                row.addView(cell("₹${fmtMoney(rowItem.amount)}", 82, true, Color.parseColor("#14532D")))
+                row.addView(cell("₹${fmtMoney(rowItem.amount)}", 86, true, Color.parseColor("#14532D")))
 
                 val actBox = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1551,7 +1747,7 @@ class SalesActivity : AppCompatActivity() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    background = roundBg(headerBlue, 6)
+                    background = roundBg(headerBlue, 7)
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(30)).apply {
                         marginEnd = dp(4)
                     }
@@ -1560,8 +1756,13 @@ class SalesActivity : AppCompatActivity() {
                         btnAddItemToBill.text = "✓   Update Item in Sales Bill"
                         val iIdx = itemOptions.indexOfFirst { it.equals(rowItem.itemName, true) }
                         if (iIdx >= 0) spItem.setSelection(iIdx)
-                        val qIdx = coconutQualities.indexOf(rowItem.qualityCategory)
-                        if (qIdx >= 0) spCoconutQuality.setSelection(qIdx)
+                        updateItemTypeVisibility()
+                        if (rowItem.itemName.equals("COCONUT", true)) {
+                            val qIdx = coconutQualities.indexOf(rowItem.qualityCategory)
+                            if (qIdx >= 0) spCoconutQuality.setSelection(qIdx)
+                        } else {
+                            etQtyBags.setText(rowItem.bags.toString())
+                        }
                         etQtyKgs.setText(fmtKgs(rowItem.kgs))
                         etRatePerKg.setText(fmtPlain(rowItem.rate))
                         etLineAmount.setText(fmtPlain(rowItem.amount))
@@ -1573,7 +1774,7 @@ class SalesActivity : AppCompatActivity() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    background = roundBg(Color.parseColor("#DC2626"), 6)
+                    background = roundBg(Color.parseColor("#DC2626"), 7)
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(30))
                     setOnClickListener {
                         gridItems.removeAt(idx)
@@ -1657,8 +1858,8 @@ class SalesActivity : AppCompatActivity() {
                 "itemName" to line.itemName,
                 "qualityCategory" to line.qualityCategory,
                 "stockId" to line.stockId.ifEmpty { "sto-25-0" },
-                "bags" to 0,
-                "bagCharges" to 0.0,
+                "bags" to line.bags,
+                "bagCharges" to line.bagCharges,
                 "qtyKgs" to line.kgs,
                 "netKgs" to line.kgs,
                 "rate" to line.rate,
@@ -1677,8 +1878,10 @@ class SalesActivity : AppCompatActivity() {
         for ((bId, lines) in groupedByBatch) {
             val batchObj = allBatches.firstOrNull { it.id == bId } ?: continue
             val soldKgs = lines.sumOf { it.kgs }
+            val soldBags = lines.sumOf { it.bags }
             val updatedGross = (batchObj.grossKgs - soldKgs).coerceAtLeast(0.0)
             val updatedNet = (batchObj.netKgs - soldKgs).coerceAtLeast(0.0)
+            val updatedBags = (batchObj.bags - soldBags).coerceAtLeast(0)
             val batchRef = db.collection("stock_batches").document(bId)
             batch.update(
                 batchRef,
@@ -1686,7 +1889,9 @@ class SalesActivity : AppCompatActivity() {
                     "grossKgs" to updatedGross,
                     "totalKgs" to updatedGross,
                     "kgs" to updatedGross,
-                    "netKgs" to updatedNet
+                    "netKgs" to updatedNet,
+                    "availableBags" to updatedBags,
+                    "bags" to updatedBags
                 )
             )
         }
@@ -1828,6 +2033,8 @@ class SalesActivity : AppCompatActivity() {
             y += 38f
             val desc = if (line.itemName.equals("COCONUT", true)) {
                 "${line.itemName} - ${line.qualityCategory}"
+            } else if (line.bags > 0) {
+                "${line.itemName} (${line.bags} Bags)"
             } else {
                 line.itemName
             }
@@ -1918,6 +2125,7 @@ class SalesActivity : AppCompatActivity() {
                     val cust = doc.getString("customerName") ?: doc.getString("name") ?: ""
                     val item = doc.getString("itemName") ?: "COCONUT"
                     val qual = doc.getString("qualityCategory") ?: "Big Size"
+                    val bags = safeNum(doc, "bags").toInt()
                     val kgs = safeNum(doc, "qtyKgs", "netKgs")
                     val rate = safeNum(doc, "rate")
                     val amt = safeNum(doc, "grandTotal", "amount")
@@ -1932,6 +2140,7 @@ class SalesActivity : AppCompatActivity() {
                             customerName = cust,
                             itemName = item,
                             qualityCategory = qual,
+                            bags = bags,
                             kgs = kgs,
                             rate = rate,
                             amount = amt,
@@ -1953,6 +2162,7 @@ class SalesActivity : AppCompatActivity() {
         etEditCustomer.setText(s.customerName)
         etEditItem.setText(s.itemName)
         etEditQuality.setText(s.qualityCategory)
+        etEditBags.setText(s.bags.toString())
         etEditKgs.setText(fmtPlain(s.kgs))
         etEditRate.setText(fmtPlain(s.rate))
         etEditAmount.setText(fmtPlain(s.amount))
@@ -1967,10 +2177,13 @@ class SalesActivity : AppCompatActivity() {
         val target = savedSales[pos]
         val cust = etEditCustomer.text.toString().trim()
         val item = etEditItem.text.toString().trim().ifEmpty { "COCONUT" }
+        val isCoco = item.equals("COCONUT", true)
         val qual = etEditQuality.text.toString().trim().ifEmpty { "Big Size" }
+        val bags = if (isCoco) 0 else (etEditBags.text.toString().trim().toIntOrNull() ?: 0)
+        val bagCharges = if (isCoco) 0.0 else (bags * bagRatePerBag)
         val kgs = etEditKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etEditRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val amt = etEditAmount.text.toString().trim().toDoubleOrNull() ?: (kgs * rate)
+        val amt = etEditAmount.text.toString().trim().toDoubleOrNull() ?: ((kgs * rate) + bagCharges)
         val cash = etEditCash.text.toString().trim().toDoubleOrNull() ?: 0.0
         val gpay = etEditGpay.text.toString().trim().toDoubleOrNull() ?: 0.0
         val credit = etEditCredit.text.toString().trim().toDoubleOrNull() ?: 0.0
@@ -1982,6 +2195,8 @@ class SalesActivity : AppCompatActivity() {
                     "name" to cust,
                     "itemName" to item,
                     "qualityCategory" to qual,
+                    "bags" to bags,
+                    "bagCharges" to bagCharges,
                     "qtyKgs" to kgs,
                     "netKgs" to kgs,
                     "rate" to rate,
@@ -2010,6 +2225,7 @@ class SalesActivity : AppCompatActivity() {
         etCashPersonName.setText("")
         etGpayRef.setText("")
         etCreditRef.setText("")
+        etQtyBags.setText("0")
         etQtyKgs.setText("")
         etRatePerKg.setText("")
         etLineAmount.setText("0.00")
@@ -2022,6 +2238,7 @@ class SalesActivity : AppCompatActivity() {
 
         spItem.setSelection(0)
         selectPaymentCard("CASH")
+        updateItemTypeVisibility()
         updatePaymentFieldVisibility()
         refreshGrid()
         generateNextBillNo()
