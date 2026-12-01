@@ -26,17 +26,38 @@ class DashboardActivity : AppCompatActivity() {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var etDashDate: EditText
-    private lateinit var tvStatsSummary: TextView
+    private lateinit var tvSalesVal: TextView
+    private lateinit var tvPurchaseVal: TextView
+    private lateinit var tvReceiptVal: TextView
+    private lateinit var tvPaymentVal: TextView
+    private lateinit var tvExpenseVal: TextView
+    private lateinit var tvNetFlowVal: TextView
 
     private var selectedDateStr = ""
 
-    private val darkGreen = Color.rgb(0, 83, 47)
-    private val green = Color.rgb(0, 145, 70)
-    private val blue = Color.rgb(0, 91, 190)
-    private val red = Color.rgb(190, 25, 40)
-    private val purple = Color.rgb(112, 45, 170)
-    private val textDark = Color.rgb(25, 35, 65)
-    private val pageBg = Color.rgb(244, 247, 250)
+    private val bgSlate = Color.parseColor("#F1F5F9")
+    private val cardWhite = Color.parseColor("#FFFFFF")
+    private val borderLight = Color.parseColor("#E2E8F0")
+    private val inkDark = Color.parseColor("#0F172A")
+    private val inkMuted = Color.parseColor("#475569")
+
+    private val emerald = Color.parseColor("#047857")
+    private val emeraldSoft = Color.parseColor("#ECFDF5")
+
+    private val ocean = Color.parseColor("#1D4ED8")
+    private val oceanSoft = Color.parseColor("#EFF6FF")
+
+    private val teal = Color.parseColor("#0F766E")
+    private val tealSoft = Color.parseColor("#F0FDFA")
+
+    private val amber = Color.parseColor("#B45309")
+    private val amberSoft = Color.parseColor("#FFFBEB")
+
+    private val crimson = Color.parseColor("#B91C1C")
+    private val crimsonSoft = Color.parseColor("#FEF2F2")
+
+    private val violet = Color.parseColor("#6D28D9")
+    private val violetSoft = Color.parseColor("#F5F3FF")
 
     data class MenuItem(
         val title: String,
@@ -50,7 +71,7 @@ class DashboardActivity : AppCompatActivity() {
 
         try {
             supportActionBar?.hide()
-            buildUi()
+            buildNewUi()
 
             val cal = Calendar.getInstance()
             val sdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
@@ -74,7 +95,6 @@ class DashboardActivity : AppCompatActivity() {
             }
 
             loadDashboardSummary()
-
         } catch (e: Exception) {
             Toast.makeText(
                 this,
@@ -88,159 +108,188 @@ class DashboardActivity : AppCompatActivity() {
         return (value * resources.displayMetrics.density).toInt()
     }
 
-    private fun roundedBg(
-        color: Int,
-        radius: Int = 14,
-        strokeColor: Int = Color.TRANSPARENT
+    private fun boxBg(
+        fillColor: Int,
+        radiusDp: Int = 14,
+        strokeColor: Int = borderLight,
+        strokeWidthDp: Int = 1
     ): GradientDrawable {
         return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(radius).toFloat()
-            if (strokeColor != Color.TRANSPARENT) {
-                setStroke(dp(1), strokeColor)
+            shape = GradientDrawable.RECTANGLE
+            setColor(fillColor)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeWidthDp > 0) {
+                setStroke(dp(strokeWidthDp), strokeColor)
             }
         }
     }
 
-    private fun gradientBg(
-        color1: Int,
-        color2: Int
-    ): GradientDrawable {
-        return GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(color1, color2)
-        ).apply {
-            cornerRadius = dp(18).toFloat()
-        }
-    }
-
-    private fun makeText(
-        value: String,
-        size: Float,
-        color: Int,
-        bold: Boolean = false
-    ): TextView {
-        return TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color)
-            if (bold) {
-                setTypeface(null, Typeface.BOLD)
-            }
-            gravity = Gravity.CENTER_VERTICAL
-        }
-    }
-
-    private fun addSpace(
-        parent: LinearLayout,
-        height: Int
-    ) {
-        parent.addView(
-            View(this),
-            LinearLayout.LayoutParams(
-                1,
-                dp(height)
-            )
-        )
-    }
-
-    private fun buildUi() {
+    private fun buildNewUi() {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(pageBg)
+            setBackgroundColor(bgSlate)
             isFillViewport = true
             clipToPadding = false
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(25))
+            setPadding(dp(14), dp(14), dp(14), dp(28))
         }
-
         scroll.addView(root)
 
-        val header = LinearLayout(this).apply {
+        // 1. TOP SHOP CARD
+        val topCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = gradientBg(darkGreen, green)
-            setPadding(dp(16), dp(20), dp(16), dp(20))
+            background = boxBg(cardWhite, 18, borderLight, 1)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            elevation = dp(2).toFloat()
         }
 
-        val shopIcon = makeText("🥥", 38f, Color.WHITE, true)
-        shopIcon.gravity = Gravity.CENTER
-        header.addView(shopIcon)
-
-        val shopName = makeText("THIRUVENI COCONUTS", 21f, Color.WHITE, true)
-        shopName.gravity = Gravity.CENTER
-        header.addView(shopName)
-
-        val subTitle = makeText("WHOLESALE MERCHANT", 11f, Color.rgb(220, 255, 225), true)
-        subTitle.gravity = Gravity.CENTER
-        header.addView(subTitle)
-
-        root.addView(header, LinearLayout.LayoutParams(-1, dp(115)))
-        addSpace(root, 12)
-
-        val dateCard = LinearLayout(this).apply {
+        val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Color.WHITE, 15)
-            setPadding(dp(12), dp(10), dp(10), dp(10))
-            elevation = dp(3).toFloat()
         }
 
-        val dateIcon = makeText("📅", 23f, textDark)
-        dateCard.addView(dateIcon, LinearLayout.LayoutParams(dp(38), dp(48)))
+        val badge = TextView(this).apply {
+            text = "🥥"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            background = boxBg(emeraldSoft, 12, Color.parseColor("#A7F3D0"), 1)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+        brandRow.addView(badge)
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12)
+            }
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "THIRUVENI COCONUTS"
+            textSize = 18f
+            setTextColor(inkDark)
+            setTypeface(null, Typeface.BOLD)
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Wholesale Ledger & Accounts"
+            textSize = 12f
+            setTextColor(inkMuted)
+        })
+        brandRow.addView(titleCol)
+
+        val btnRefresh = TextView(this).apply {
+            text = "⟳ Refresh"
+            textSize = 12f
+            setTextColor(emerald)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = boxBg(emeraldSoft, 10, Color.parseColor("#6EE7B7"), 1)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener { loadDashboardSummary() }
+        }
+        brandRow.addView(btnRefresh)
+
+        topCard.addView(brandRow)
+
+        // Date Picker Strip inside Top Card
+        val dateStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = boxBg(bgSlate, 12, borderLight, 1)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        }
+        dateStrip.addView(TextView(this).apply {
+            text = "📅  Date:"
+            textSize = 13f
+            setTextColor(inkMuted)
+            setTypeface(null, Typeface.BOLD)
+        })
 
         etDashDate = EditText(this).apply {
             isFocusable = false
             isClickable = true
             isCursorVisible = false
-            textSize = 17f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textDark)
-            setPadding(dp(5), 0, dp(5), 0)
             background = null
-            hint = "Select Date"
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
-        }
-        dateCard.addView(etDashDate)
-
-        val refresh = TextView(this).apply {
-            text = "⟳  Refresh"
-            textSize = 13f
-            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTextColor(inkDark)
             setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = roundedBg(green, 12)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
-            setOnClickListener {
-                loadDashboardSummary()
+            setPadding(dp(10), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        dateStrip.addView(etDashDate)
+
+        dateStrip.addView(TextView(this).apply {
+            text = "Change ▾"
+            textSize = 12f
+            setTextColor(ocean)
+            setTypeface(null, Typeface.BOLD)
+        })
+
+        topCard.addView(dateStrip)
+        root.addView(topCard)
+
+        // 2. DAILY KPI STATS GRID
+        val kpiCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg(cardWhite, 18, borderLight, 1)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            elevation = dp(2).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
             }
         }
-        dateCard.addView(refresh, LinearLayout.LayoutParams(dp(112), dp(48)))
 
-        root.addView(dateCard)
-        addSpace(root, 10)
-
-        tvStatsSummary = TextView(this).apply {
-            text = "Loading summary..."
-            textSize = 13f
-            setTextColor(Color.rgb(0, 65, 130))
+        kpiCard.addView(TextView(this).apply {
+            text = "TODAY'S OVERVIEW"
+            textSize = 12f
+            setTextColor(inkMuted)
             setTypeface(null, Typeface.BOLD)
-            setPadding(dp(15), dp(16), dp(15), dp(16))
-            background = roundedBg(Color.rgb(225, 242, 252), 15)
-            elevation = dp(2).toFloat()
-        }
-        root.addView(tvStatsSummary, LinearLayout.LayoutParams(-1, -2))
-        addSpace(root, 12)
+            setPadding(dp(2), 0, 0, dp(10))
+        })
 
+        val kpi1 = createKpiCard("📈 SALES", "Rs. 0.00", emerald, emeraldSoft)
+        val kpi2 = createKpiCard("🛒 PURCHASE", "Rs. 0.00", ocean, oceanSoft)
+        tvSalesVal = kpi1.second
+        tvPurchaseVal = kpi2.second
+        kpiCard.addView(twoColRow(kpi1.first, kpi2.first))
+
+        val kpi3 = createKpiCard("🧾 RECEIPT", "Rs. 0.00", teal, tealSoft)
+        val kpi4 = createKpiCard("💳 PAYMENT", "Rs. 0.00", amber, amberSoft)
+        tvReceiptVal = kpi3.second
+        tvPaymentVal = kpi4.second
+        val row2 = twoColRow(kpi3.first, kpi4.first)
+        (row2.layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
+        kpiCard.addView(row2)
+
+        val kpi5 = createKpiCard("📊 EXPENSES", "Rs. 0.00", crimson, crimsonSoft)
+        val kpi6 = createKpiCard("⚖️ NET FLOW (R - P)", "Rs. 0.00", violet, violetSoft)
+        tvExpenseVal = kpi5.second
+        tvNetFlowVal = kpi6.second
+        val row3 = twoColRow(kpi5.first, kpi6.first)
+        (row3.layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
+        kpiCard.addView(row3)
+
+        root.addView(kpiCard)
+
+        // 3. MASTERS
         val masters = listOf(
             MenuItem("SUPPLIER", "🏭", SupplierMasterActivity::class.java),
             MenuItem("CUSTOMER", "👥", CustomerMasterActivity::class.java),
             MenuItem("ITEMS", "📦", ItemMasterActivity::class.java)
         )
-        addMainSection(root, "MASTERS", "👤", darkGreen, masters)
+        addSectionBlock(root, "MASTERS", "👤", emerald, emeraldSoft, masters)
 
+        // 4. ENTRIES
         val entries = listOf(
             MenuItem("PURCHASE", "🛒", PurchaseActivity::class.java),
             MenuItem("SALES", "💰", SalesActivity::class.java),
@@ -248,12 +297,31 @@ class DashboardActivity : AppCompatActivity() {
             MenuItem("RECEIPT", "🧾", SalesReceiptActivity::class.java),
             MenuItem("INCOME AND EXPENSES", "📊", ExpenseIncomeActivity::class.java)
         )
-        addMainSection(root, "ENTRIES", "✏️", blue, entries)
+        addSectionBlock(root, "ENTRIES", "✏️", ocean, oceanSoft, entries)
 
-        val reportBody = createBody()
-        val reportHeader = makeSectionHeader("REPORT", "📈", red, reportBody)
+        // 5. REPORTS SECTION
+        val reportSectionBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg(cardWhite, 16, borderLight, 1)
+            setPadding(dp(10), dp(10), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+
+        val reportHeader = makeCollapsibleBar(
+            title = "REPORTS",
+            icon = "📈",
+            accentColor = crimson,
+            softBg = crimsonSoft,
+            targetBody = reportSectionBody,
+            isSub = false
+        )
         root.addView(reportHeader)
-        root.addView(reportBody)
+        root.addView(reportSectionBody)
 
         val purchaseReports = listOf(
             MenuItem("DATEWISE REPORT", "📅", ReportsHubActivity::class.java, "PURCHASE_DATEWISE"),
@@ -261,7 +329,7 @@ class DashboardActivity : AppCompatActivity() {
             MenuItem("SUPPLIER STATEMENT", "📄", ReportsHubActivity::class.java, "SUPPLIER_STATEMENT"),
             MenuItem("SUPPLIER OUTSTANDING", "🏆", SupplierOutstandingActivity::class.java)
         )
-        addSubSection(reportBody, "PURCHASE REPORT", "🛒", blue, Color.rgb(225, 240, 255), purchaseReports)
+        addSubReportGroup(reportSectionBody, "PURCHASE REPORT", "🛒", ocean, oceanSoft, purchaseReports)
 
         val salesReports = listOf(
             MenuItem("DAYSALES REPORT", "📅", ReportsHubActivity::class.java, "DAY_SALES"),
@@ -269,189 +337,272 @@ class DashboardActivity : AppCompatActivity() {
             MenuItem("CUSTOMER STATEMENT", "👤", ReportsHubActivity::class.java, "CUSTOMER_STATEMENT"),
             MenuItem("CUSTOMER OUTSTANDING", "👥", CustomerOutstandingActivity::class.java)
         )
-        addSubSection(reportBody, "SALES REPORT", "💰", blue, Color.rgb(225, 240, 255), salesReports)
+        addSubReportGroup(reportSectionBody, "SALES REPORT", "💰", teal, tealSoft, salesReports)
 
         val otherReports = listOf(
             MenuItem("COCONUT DAY BOOK", "🥥", CoconutDayBookActivity::class.java),
             MenuItem("PROFIT AND LOSS", "📈", ProfitLossActivity::class.java),
             MenuItem("DAYBOOK REPORTS", "📋", DailyClosingActivity::class.java)
         )
-        addSubSection(reportBody, "OTHER REPORT", "📊", purple, Color.rgb(242, 230, 255), otherReports)
+        addSubReportGroup(reportSectionBody, "OTHER REPORT", "📊", violet, violetSoft, otherReports)
 
-        addSpace(root, 20)
-
-        val footer = TextView(this).apply {
-            text = "🥥  THIRUVENI COCONUTS  🥥\nGrow Together • Prosper Together"
-            textSize = 13f
-            setTextColor(darkGreen)
+        // FOOTER
+        root.addView(TextView(this).apply {
+            text = "🥥  THIRUVENI COCONUTS  🥥"
+            textSize = 12f
+            setTextColor(inkMuted)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(18), dp(10), dp(18))
-            background = roundedBg(Color.WHITE, 15)
-        }
-        root.addView(footer)
+            setPadding(dp(10), dp(18), dp(10), dp(8))
+        })
 
         setContentView(scroll)
     }
 
-    private fun createBody(): LinearLayout {
+    private fun twoColRow(leftView: View, rightView: View): LinearLayout {
         return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.WHITE, 15)
-            setPadding(dp(8), dp(8), dp(8), dp(10))
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            (leftView.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.weight = 1f
+                it.marginEnd = dp(4)
+            }
+            (rightView.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.width = 0
+                it.weight = 1f
+                it.marginStart = dp(4)
+            }
+            addView(leftView)
+            addView(rightView)
         }
     }
 
-    private fun addMainSection(
+    private fun createKpiCard(
+        label: String,
+        initialValue: String,
+        accent: Int,
+        softFill: Int
+    ): Pair<LinearLayout, TextView> {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg(softFill, 12, accent, 1)
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        card.addView(TextView(this).apply {
+            text = label
+            textSize = 11f
+            setTextColor(accent)
+            setTypeface(null, Typeface.BOLD)
+        })
+        val valueTv = TextView(this).apply {
+            text = initialValue
+            textSize = 15f
+            setTextColor(inkDark)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, 0)
+        }
+        card.addView(valueTv)
+        return Pair(card, valueTv)
+    }
+
+    private fun addSectionBlock(
         root: LinearLayout,
         title: String,
         icon: String,
-        color: Int,
-        items: List<MenuItem>
-    ) {
-        val body = createBody()
-        root.addView(makeSectionHeader(title, icon, color, body))
-        root.addView(body)
-        addGridItems(body, items)
-    }
-
-    private fun makeSectionHeader(
-        title: String,
-        icon: String,
-        color: Int,
-        body: LinearLayout
-    ): TextView {
-        return TextView(this).apply {
-            text = "$icon    $title                         ⌃"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(17), dp(17), dp(12), dp(17))
-            background = roundedBg(color, 13)
-
-            val lp = LinearLayout.LayoutParams(-1, dp(54))
-            lp.setMargins(0, dp(13), 0, dp(5))
-            layoutParams = lp
-
-            setOnClickListener {
-                if (body.visibility == View.VISIBLE) {
-                    body.visibility = View.GONE
-                    text = "$icon    $title                         ⌄"
-                } else {
-                    body.visibility = View.VISIBLE
-                    text = "$icon    $title                         ⌃"
-                }
-            }
-        }
-    }
-
-    private fun addSubSection(
-        parent: LinearLayout,
-        title: String,
-        icon: String,
-        color: Int,
-        lightColor: Int,
+        accentColor: Int,
+        softBg: Int,
         items: List<MenuItem>
     ) {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.WHITE, 12)
-            setPadding(dp(3), dp(5), dp(3), dp(8))
-        }
-
-        val header = TextView(this).apply {
-            text = "$icon    $title                         ⌃"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textDark)
-            setPadding(dp(13), dp(13), dp(10), dp(13))
-            background = roundedBg(lightColor, 10)
-
-            val lp = LinearLayout.LayoutParams(-1, -2)
-            lp.setMargins(0, dp(9), 0, dp(4))
-            layoutParams = lp
-
-            setOnClickListener {
-                if (body.visibility == View.VISIBLE) {
-                    body.visibility = View.GONE
-                    text = "$icon    $title                         ⌄"
-                } else {
-                    body.visibility = View.VISIBLE
-                    text = "$icon    $title                         ⌃"
-                }
+            background = boxBg(cardWhite, 16, borderLight, 1)
+            setPadding(dp(10), dp(10), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
             }
         }
 
-        parent.addView(header)
-        parent.addView(body)
-        addGridItems(body, items)
+        val header = makeCollapsibleBar(
+            title = title,
+            icon = icon,
+            accentColor = accentColor,
+            softBg = softBg,
+            targetBody = body,
+            isSub = false
+        )
+
+        root.addView(header)
+        root.addView(body)
+        addMenuGrid(body, items)
     }
 
-    private fun addGridItems(
+    private fun addSubReportGroup(
         parent: LinearLayout,
+        title: String,
+        icon: String,
+        accentColor: Int,
+        softBg: Int,
         items: List<MenuItem>
     ) {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+        }
+
+        val header = makeCollapsibleBar(
+            title = title,
+            icon = icon,
+            accentColor = accentColor,
+            softBg = softBg,
+            targetBody = body,
+            isSub = true
+        )
+
+        parent.addView(header)
+        parent.addView(body)
+        addMenuGrid(body, items)
+    }
+
+    private fun makeCollapsibleBar(
+        title: String,
+        icon: String,
+        accentColor: Int,
+        softBg: Int,
+        targetBody: LinearLayout,
+        isSub: Boolean
+    ): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = boxBg(if (isSub) softBg else cardWhite, if (isSub) 11 else 14, accentColor, 1)
+            setPadding(dp(14), dp(if (isSub) 11 else 13), dp(14), dp(if (isSub) 11 else 13))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(if (isSub) 8 else 12)
+                bottomMargin = dp(4)
+            }
+        }
+
+        bar.addView(TextView(this).apply {
+            text = icon
+            textSize = if (isSub) 16f else 18f
+        })
+
+        val titleTv = TextView(this).apply {
+            text = title
+            textSize = if (isSub) 13f else 15f
+            setTextColor(if (isSub) inkDark else accentColor)
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+            }
+        }
+        bar.addView(titleTv)
+
+        val chevron = TextView(this).apply {
+            text = "⌃"
+            textSize = 16f
+            setTextColor(accentColor)
+            setTypeface(null, Typeface.BOLD)
+        }
+        bar.addView(chevron)
+
+        bar.setOnClickListener {
+            if (targetBody.visibility == View.VISIBLE) {
+                targetBody.visibility = View.GONE
+                chevron.text = "⌄"
+            } else {
+                targetBody.visibility = View.VISIBLE
+                chevron.text = "⌃"
+            }
+        }
+
+        return bar
+    }
+
+    private fun addMenuGrid(parent: LinearLayout, items: List<MenuItem>) {
         val rows = items.chunked(2)
         for (rowItems in rows) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4)
+                    bottomMargin = dp(4)
+                }
             }
 
-            for (item in rowItems) {
-                val card = createMenuCard(item)
-                val lp = LinearLayout.LayoutParams(0, dp(76), 1f)
-                lp.setMargins(dp(4), dp(4), dp(4), dp(4))
+            for ((idx, item) in rowItems.withIndex()) {
+                val card = createMenuTile(item)
+                val lp = LinearLayout.LayoutParams(0, dp(68), 1f).apply {
+                    if (idx == 0) marginEnd = dp(4) else marginStart = dp(4)
+                }
                 row.addView(card, lp)
             }
 
             if (rowItems.size == 1) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, dp(76), 1f))
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(68), 1f).apply {
+                    marginStart = dp(4)
+                })
             }
 
-            parent.addView(row, LinearLayout.LayoutParams(-1, -2))
+            parent.addView(row)
         }
     }
 
-    private fun createMenuCard(item: MenuItem): LinearLayout {
-        val card = LinearLayout(this).apply {
+    private fun createMenuTile(item: MenuItem): LinearLayout {
+        return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(Color.rgb(250, 251, 253), 14, Color.rgb(225, 230, 235))
-            setPadding(dp(10), dp(8), dp(7), dp(8))
-            elevation = dp(2).toFloat()
+            background = boxBg(Color.parseColor("#F8FAFC"), 12, borderLight, 1)
+            setPadding(dp(10), dp(8), dp(8), dp(8))
             isClickable = true
             isFocusable = true
             setOnClickListener { openMenu(item) }
-        }
 
-        val icon = TextView(this).apply {
-            text = item.icon
-            textSize = 25f
-            gravity = Gravity.CENTER
-        }
-        card.addView(icon, LinearLayout.LayoutParams(dp(40), -1))
+            addView(TextView(this@DashboardActivity).apply {
+                text = item.icon
+                textSize = 20f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(32), LinearLayout.LayoutParams.MATCH_PARENT)
+            })
 
-        val title = TextView(this).apply {
-            text = item.title
-            textSize = 11.5f
-            setTextColor(textDark)
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER_VERTICAL
-            maxLines = 2
-        }
-        card.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(TextView(this@DashboardActivity).apply {
+                text = item.title
+                textSize = 11f
+                setTextColor(inkDark)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(6)
+                }
+            })
 
-        val arrow = TextView(this).apply {
-            text = "›"
-            textSize = 26f
-            setTextColor(blue)
-            gravity = Gravity.CENTER
+            addView(TextView(this@DashboardActivity).apply {
+                text = "›"
+                textSize = 20f
+                setTextColor(ocean)
+                setTypeface(null, Typeface.BOLD)
+            })
         }
-        card.addView(arrow, LinearLayout.LayoutParams(dp(20), -1))
-
-        return card
     }
 
     private fun openMenu(item: MenuItem) {
@@ -507,7 +658,13 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun loadDashboardSummary() {
         val targetYmd = dateToYmd(selectedDateStr)
-        tvStatsSummary.text = "Loading summary for $selectedDateStr..."
+
+        tvSalesVal.text = "Loading..."
+        tvPurchaseVal.text = "Loading..."
+        tvReceiptVal.text = "Loading..."
+        tvPaymentVal.text = "Loading..."
+        tvExpenseVal.text = "Loading..."
+        tvNetFlowVal.text = "Loading..."
 
         var daySales = 0.0
         var dayPurchases = 0.0
@@ -564,19 +721,21 @@ class DashboardActivity : AppCompatActivity() {
                                                     }
                                                 }
 
-                                                tvStatsSummary.text =
-                                                    "📈  Sales: Rs. ${fmt(daySales)}\n" +
-                                                    "🛒  Purchase: Rs. ${fmt(dayPurchases)}\n" +
-                                                    "🧾  Receipt: Rs. ${fmt(dayReceipts)}\n" +
-                                                    "💳  Payment: Rs. ${fmt(dayPayments)}\n" +
-                                                    "📊  Expenses: Rs. ${fmt(dayExpenses)}"
+                                                val netFlow = dayReceipts - dayPayments - dayExpenses
+
+                                                tvSalesVal.text = "Rs. ${fmt(daySales)}"
+                                                tvPurchaseVal.text = "Rs. ${fmt(dayPurchases)}"
+                                                tvReceiptVal.text = "Rs. ${fmt(dayReceipts)}"
+                                                tvPaymentVal.text = "Rs. ${fmt(dayPayments)}"
+                                                tvExpenseVal.text = "Rs. ${fmt(dayExpenses)}"
+                                                tvNetFlowVal.text = "Rs. ${fmt(netFlow)}"
                                             }
                                     }
                             }
                     }
             }
             .addOnFailureListener { e ->
-                tvStatsSummary.text = "Summary error: ${e.message}"
+                Toast.makeText(this, "Summary error: ${e.message}", Toast.LENGTH_LONG).show()
             }
     }
 }
