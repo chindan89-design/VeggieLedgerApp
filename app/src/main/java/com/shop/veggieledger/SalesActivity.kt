@@ -48,20 +48,16 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llNewBillView: LinearLayout
     private lateinit var llEditBillView: LinearLayout
 
-    // Row 1: Date | Bill No
     private lateinit var etSalesDate: EditText
     private lateinit var etBillNo: EditText
 
-    // Row 2: Select Item | Customer Name
     private lateinit var spItem: Spinner
     private lateinit var actvCustomer: AutoCompleteTextView
     private lateinit var tvCustomerOutstanding: TextView
 
-    // Row 3: Stock ID (Full Row)
     private lateinit var spStockBatch: Spinner
     private lateinit var tvStockInfoBanner: TextView
 
-    // Row 4A: Onion / Non-Coconut Side-by-Side (Bags | KGs | Rate | Amount)
     private lateinit var llOnionSideRow: LinearLayout
     private lateinit var etOnionBags: EditText
     private lateinit var etOnionKgs: EditText
@@ -69,7 +65,6 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etOnionAmount: EditText
     private lateinit var tvOnionBagNote: TextView
 
-    // Row 4B: Coconut Side-by-Side (KGs | Rate | Amount) + Quality
     private lateinit var llCoconutSideRow: LinearLayout
     private lateinit var etCocoKgs: EditText
     private lateinit var etCocoRate: EditText
@@ -79,7 +74,6 @@ class SalesActivity : AppCompatActivity() {
 
     private lateinit var btnAddItemToBill: Button
 
-    // Row 5: Payment Mode Full Row
     private lateinit var etCashAmt: EditText
     private lateinit var etCashPersonName: EditText
     private lateinit var etGpayAmt: EditText
@@ -88,14 +82,12 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etCreditAmt: EditText
     private lateinit var etCreditRef: EditText
 
-    // Added Items & Sales Summary
     private lateinit var llAddedItemsRows: LinearLayout
     private lateinit var tvSummaryItems: TextView
     private lateinit var tvSummaryQty: TextView
     private lateinit var tvSummaryAmount: TextView
     private lateinit var tvGrandTotal: TextView
 
-    // Edit Bill Tab
     private lateinit var spSavedSales: Spinner
     private lateinit var etEditCustomer: EditText
     private lateinit var etEditItem: EditText
@@ -108,7 +100,6 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etEditGpay: EditText
     private lateinit var etEditCredit: EditText
 
-    // Bottom Actions
     private lateinit var btnPrintBill: Button
     private lateinit var btnSaveSales: Button
     private lateinit var btnClear: Button
@@ -370,10 +361,19 @@ class SalesActivity : AppCompatActivity() {
         })
     }
 
-    private fun wrapLabeledCell(labelText: String, fieldView: View, weightVal: Float = 1f): LinearLayout {
+    private fun wrapLabeledCell(
+        labelText: String,
+        fieldView: View,
+        weightVal: Float = 1f,
+        endMarginDp: Int = 0,
+        startMarginDp: Int = 0
+    ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weightVal)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weightVal).apply {
+                marginEnd = dp(endMarginDp)
+                marginStart = dp(startMarginDp)
+            }
             addView(TextView(this@SalesActivity).apply {
                 text = labelText
                 textSize = 11f
@@ -438,7 +438,6 @@ class SalesActivity : AppCompatActivity() {
             setBackgroundColor(pageBg)
         }
 
-        // HEADER
         val topHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -507,7 +506,6 @@ class SalesActivity : AppCompatActivity() {
         scroll.addView(pageBody)
         rootContainer.addView(scroll)
 
-        // MODE TABS (+ New Bill | Edit Bill)
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundBg(cardWhite, 14, borderBlue, 1)
@@ -555,9 +553,7 @@ class SalesActivity : AppCompatActivity() {
         }
         pageBody.addView(llNewBillView)
 
-        // ----------------------------------------------------------
         // 1. SIDE BY SIDE: SELECT DATE | BILL NO
-        // ----------------------------------------------------------
         val dateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -590,16 +586,14 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // ----------------------------------------------------------
         // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME
-        // ----------------------------------------------------------
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 itemOptions
             )
-            setSelection(0) // COCONUT default
+            setSelection(0)
             background = roundBg(fieldTint, 9, borderBlue, 1)
             minimumHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -682,9 +676,7 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // ----------------------------------------------------------
         // 3. FULL ROW: STOCK ID
-        // ----------------------------------------------------------
         val stockFullBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -717,9 +709,7 @@ class SalesActivity : AppCompatActivity() {
         stockFullBody.addView(tvStockInfoBanner)
         llNewBillView.addView(makeSectionCard("🏷️  Stock ID", stockFullBody))
 
-        // ----------------------------------------------------------
         // 4A. ONION / NON-COCONUT SIDE BY SIDE: BAGS | KGS | RATE | AMOUNT
-        // ----------------------------------------------------------
         llOnionSideRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -739,15 +729,10 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
 
-        val cellBags = wrapLabeledCell("Bags (x₹10)", etOnionBags, 0.85f).apply { marginEnd = dp(4) }
-        val cellKgs = wrapLabeledCell("KGs", etOnionKgs, 1f).apply { marginEnd = dp(4) }
-        val cellRate = wrapLabeledCell("Rate", etOnionRate, 1f).apply { marginEnd = dp(4) }
-        val cellAmt = wrapLabeledCell("Amount", etOnionAmount, 1.15f)
-
-        onionFieldsRow.addView(cellBags)
-        onionFieldsRow.addView(cellKgs)
-        onionFieldsRow.addView(cellRate)
-        onionFieldsRow.addView(cellAmt)
+        onionFieldsRow.addView(wrapLabeledCell("Bags (x₹10)", etOnionBags, 0.85f, endMarginDp = 4))
+        onionFieldsRow.addView(wrapLabeledCell("KGs", etOnionKgs, 1f, endMarginDp = 4))
+        onionFieldsRow.addView(wrapLabeledCell("Rate", etOnionRate, 1f, endMarginDp = 4))
+        onionFieldsRow.addView(wrapLabeledCell("Amount", etOnionAmount, 1.15f))
 
         tvOnionBagNote = TextView(this).apply {
             text = "Formula: (KGs × Rate) + (Bags × ₹10)"
@@ -761,9 +746,7 @@ class SalesActivity : AppCompatActivity() {
         llOnionSideRow.addView(tvOnionBagNote)
         llNewBillView.addView(makeSectionCard("🧅  Onion / Bag Entry (Side by Side)", llOnionSideRow))
 
-        // ----------------------------------------------------------
         // 4B. COCONUT SIDE BY SIDE: KGS | RATE | AMOUNT + QUALITY
-        // ----------------------------------------------------------
         llCoconutSideRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -779,13 +762,9 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
 
-        val cCellKgs = wrapLabeledCell("KGs", etCocoKgs, 1f).apply { marginEnd = dp(5) }
-        val cCellRate = wrapLabeledCell("Rate", etCocoRate, 1f).apply { marginEnd = dp(5) }
-        val cCellAmt = wrapLabeledCell("Amount", etCocoAmount, 1.15f)
-
-        cocoFieldsRow.addView(cCellKgs)
-        cocoFieldsRow.addView(cCellRate)
-        cocoFieldsRow.addView(cCellAmt)
+        cocoFieldsRow.addView(wrapLabeledCell("KGs", etCocoKgs, 1f, endMarginDp = 5))
+        cocoFieldsRow.addView(wrapLabeledCell("Rate", etCocoRate, 1f, endMarginDp = 5))
+        cocoFieldsRow.addView(wrapLabeledCell("Amount", etCocoAmount, 1.15f))
 
         val cocoQualStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -835,7 +814,6 @@ class SalesActivity : AppCompatActivity() {
         llCoconutSideRow.addView(tvQualityHint)
         llNewBillView.addView(makeSectionCard("🥥  Coconut Entry (Side by Side)", llCoconutSideRow))
 
-        // Sync & Auto-calculate watchers across Coconut and Onion/Bag side-by-side rows
         val cocoWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -843,8 +821,7 @@ class SalesActivity : AppCompatActivity() {
                 isSyncingInputs = true
                 val k = etCocoKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
                 val r = etCocoRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-                val total = k * r
-                etCocoAmount.setText(fmtPlain(total))
+                etCocoAmount.setText(fmtPlain(k * r))
                 isSyncingInputs = false
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -860,8 +837,7 @@ class SalesActivity : AppCompatActivity() {
                 val bags = etOnionBags.text.toString().trim().toIntOrNull() ?: 0
                 val k = etOnionKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
                 val r = etOnionRate.text.toString().trim().toDoubleOrNull() ?: 0.0
-                val total = (k * r) + (bags * bagChargeRate)
-                etOnionAmount.setText(fmtPlain(total))
+                etOnionAmount.setText(fmtPlain((k * r) + (bags * bagChargeRate)))
                 isSyncingInputs = false
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -870,7 +846,6 @@ class SalesActivity : AppCompatActivity() {
         etOnionKgs.addTextChangedListener(onionWatcher)
         etOnionRate.addTextChangedListener(onionWatcher)
 
-        // ADD ITEM BUTTON
         btnAddItemToBill = Button(this).apply {
             text = "⊕   Add Item to Sales Bill"
             textSize = 14.5f
@@ -890,9 +865,7 @@ class SalesActivity : AppCompatActivity() {
         }
         llNewBillView.addView(btnAddItemToBill)
 
-        // ----------------------------------------------------------
         // 5. FULL ROW: PAYMENT MODE
-        // ----------------------------------------------------------
         val paymentFullBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -904,7 +877,7 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
         etCashPersonName = makeCompactEdit("Cash Person", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
-        cashSide.addView(wrapLabeledCell("Cash ₹", etCashAmt, 1f).apply { marginEnd = dp(4) })
+        cashSide.addView(wrapLabeledCell("Cash ₹", etCashAmt, 1f, endMarginDp = 4))
         cashSide.addView(wrapLabeledCell("Person Name", etCashPersonName, 1f))
 
         val gpaySide = LinearLayout(this).apply {
@@ -920,7 +893,7 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
         etGpayRef = makeCompactEdit("GPay Ref No", InputType.TYPE_CLASS_TEXT)
-        gpaySide.addView(wrapLabeledCell("GPay ₹", etGpayAmt, 1f).apply { marginEnd = dp(4) })
+        gpaySide.addView(wrapLabeledCell("GPay ₹", etGpayAmt, 1f, endMarginDp = 4))
         gpaySide.addView(wrapLabeledCell("GPay Ref", etGpayRef, 1f))
 
         llCreditBlock = LinearLayout(this).apply {
@@ -936,7 +909,7 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
         etCreditRef = makeCompactEdit("Credit Ref No", InputType.TYPE_CLASS_TEXT)
-        llCreditBlock.addView(wrapLabeledCell("Credit ₹", etCreditAmt, 1f).apply { marginEnd = dp(4) })
+        llCreditBlock.addView(wrapLabeledCell("Credit ₹", etCreditAmt, 1f, endMarginDp = 4))
         llCreditBlock.addView(wrapLabeledCell("Credit Ref", etCreditRef, 1f))
 
         paymentFullBody.addView(cashSide)
