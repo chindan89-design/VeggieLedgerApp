@@ -29,7 +29,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Spinner
-import android.widget.TableLayout
 import android.widget.TableRow
 import android.widget.TextView
 import android.widget.Toast
@@ -46,22 +45,30 @@ import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.zip.ZipInputStream
-import kotlin.math.abs
+import kotlin.math.roundToLong
 
 class SalesActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySalesBinding
     private val db = FirebaseFirestore.getInstance()
 
+    private lateinit var etStockLotId: EditText
     private lateinit var spSalesStockBatch: Spinner
     private lateinit var tvSelectedBatchAvail: TextView
     private lateinit var etSalesWeighCoolie: EditText
+    private lateinit var etLineRoundoff: EditText
+    private lateinit var tvLineFinalTotal: TextView
     private lateinit var btnSendWhatsappBill: Button
 
+    // Guard flags to prevent infinite feedback loop between TextBox, Dropdown, Amount, and Roundoff
+    private var isSyncingLotBoxFromSpinner: Boolean = false
+    private var isSyncingSpinnerFromLotBox: Boolean = false
+    private var isUpdatingRoundoffAuto: Boolean = false
+    private var isManualRoundoffEdited: Boolean = false
+
     // TableLayout rows for dynamic visibility (Non-Coconut fields & Cash Payer)
-    private lateinit var rowBags: TableRow
-    private lateinit var rowBagRate: TableRow
     private lateinit var rowWeighCoolie: TableRow
+    private lateinit var rowPayMode: TableRow
     private lateinit var rowCashPayer: TableRow
 
     // 6. Pay Mode (Single-line Cash | GPay | Credit)
@@ -81,10 +88,16 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var itemAdapter: ArrayAdapter<String>
     private val billItemsArray = JSONArray()
 
+    // When editing a specific row inside GridView: -1 means adding new row
+    private var editingGridRowIndex: Int = -1
+    private var pendingEditBatchDocId: String = ""
+    private var pendingEditBatchId: String = ""
+
     private var selectedDateStr: String = ""
     private var editFilterDateStr: String = ""
     private var selectedCustomerId: String = ""
     private var selectedCustomerName: String = ""
+    private var isCashCustomerSelected: Boolean = false
     private var selectedCustomerPhone: String = ""
     private var selectedCustomerBalance: Double = 0.0
     private var grandTotalBill: Double = 0.0
@@ -113,8 +126,8 @@ class SalesActivity : AppCompatActivity() {
 
         supportActionBar?.title = "Sales Entry"
 
-        buildAllInputsAsTableLayout()
-        injectWhatsappButtonAfterSave()
+        populateFormTableRows()
+        enforceBottomOrderForSaveAndJpg()
 
         binding.btnModeNewSales.setOnClickListener { switchToNewMode() }
         binding.btnModeEditSales.setOnClickListener { switchToEditMode() }
@@ -166,12 +179,48 @@ class SalesActivity : AppCompatActivity() {
             override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
 
+        // Dropdown -> TextBox sync
         spSalesStockBatch.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
+                if (!isSyncingSpinnerFromLotBox && pos in 0 until filteredBatchesJson.length()) {
+                    val bObj = filteredBatchesJson.getJSONObject(pos)
+                    val lotCode = bObj.optString("batchId", "")
+                    isSyncingLotBoxFromSpinner = true
+                    etStockLotId.setText(lotCode)
+                    isSyncingLotBoxFromSpinner = false
+                }
                 updateSelectedBatchAvailabilityBanner()
             }
             override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
+
+        // TextBox -> Dropdown sync
+        etStockLotId.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (isSyncingLotBoxFromSpinner) return
+                val typedLot = s?.toString()?.trim() ?: ""
+                if (typedLot.isEmpty()) return
+
+                isSyncingSpinnerFromLotBox = true
+                var matchedIdx = -1
+                for (i in 0 until filteredBatchesJson.length()) {
+                    val bObj = filteredBatchesJson.getJSONObject(i)
+                    val code = bObj.optString("batchId", "")
+                    val dId = bObj.optString("docId", "")
+                    if (code.equals(typedLot, ignoreCase = true) || dId.equals(typedLot, ignoreCase = true)) {
+                        matchedIdx = i
+                        break
+                    }
+                }
+                if (matchedIdx in 0 until batchDisplayList.size) {
+                    spSalesStockBatch.setSelection(matchedIdx)
+                }
+                isSyncingSpinnerFromLotBox = false
+                updateSelectedBatchAvailabilityBanner()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
 
         fetchNextBillNo()
         loadCustomers()
@@ -193,6 +242,7 @@ class SalesActivity : AppCompatActivity() {
                         if (bags > 0) String.format(Locale.getDefault(), "%.2f", autoBagChg) else ""
                     )
                 }
+                isManualRoundoffEdited = false
                 updateLineAmountPreview()
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -201,6 +251,7 @@ class SalesActivity : AppCompatActivity() {
         val lineCalcWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                isManualRoundoffEdited = false
                 updateLineAmountPreview()
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -210,36 +261,60 @@ class SalesActivity : AppCompatActivity() {
         binding.etSalesBagCharge.addTextChangedListener(lineCalcWatcher)
         etSalesWeighCoolie.addTextChangedListener(lineCalcWatcher)
 
+        etLineRoundoff.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!isUpdatingRoundoffAuto) {
+                    isManualRoundoffEdited = true
+                    updateFinalTotalFromAmountAndRoundoff()
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
         binding.btnAddSalesItem.setOnClickListener {
             val itemName = binding.spSalesItem.selectedItem?.toString() ?: "Coconut"
             val isCoconut = itemName.equals("Coconut", ignoreCase = true)
             val isOnion = itemName.equals("Onion", ignoreCase = true)
 
-            val batchPos = spSalesStockBatch.selectedItemPosition
-            if (filteredBatchesJson.length() == 0 || batchPos < 0 || batchPos >= filteredBatchesJson.length()) {
-                Toast.makeText(this, "No available stock batch for $itemName! Add Purchase first.", Toast.LENGTH_LONG).show()
+            val stockIdFromBox = etStockLotId.text.toString().trim()
+            if (stockIdFromBox.isEmpty()) {
+                Toast.makeText(this, "Enter or select Stock Lot ID in '3. Select Stock'!", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
-            val selectedBatchObj = filteredBatchesJson.getJSONObject(batchPos)
-            val stockDocId = selectedBatchObj.optString("docId", "")
-            val batchId = selectedBatchObj.optString("batchId", "")
-            val supplierName = selectedBatchObj.optString("supplierName", "Unknown Supplier")
-            val availBags = selectedBatchObj.optInt("availableBags", 0)
-            val availKgs = selectedBatchObj.optDouble("availableKgs", 0.0)
+            var matchedBatchObj: JSONObject? = findBatchByLotId(stockIdFromBox, itemName)
+            if (matchedBatchObj == null) {
+                val batchPos = spSalesStockBatch.selectedItemPosition
+                if (filteredBatchesJson.length() > 0 && batchPos in 0 until filteredBatchesJson.length()) {
+                    val spObj = filteredBatchesJson.getJSONObject(batchPos)
+                    if (spObj.optString("batchId", "").equals(stockIdFromBox, ignoreCase = true)) {
+                        matchedBatchObj = spObj
+                    }
+                }
+            }
+
+            val stockDocId = matchedBatchObj?.optString("docId", "") ?: ""
+            val batchId = matchedBatchObj?.optString("batchId", "").orEmpty().ifEmpty { stockIdFromBox }
+            val supplierName = matchedBatchObj?.optString("supplierName", "Stock Lot") ?: "Stock Lot"
+            val availBags = matchedBatchObj?.optInt("availableBags", Int.MAX_VALUE) ?: Int.MAX_VALUE
+            val availKgs = matchedBatchObj?.optDouble("availableKgs", Double.MAX_VALUE) ?: Double.MAX_VALUE
 
             var alreadyUsedBags = 0
             var alreadyUsedKgs = 0.0
             for (k in 0 until billItemsArray.length()) {
+                if (k == editingGridRowIndex) continue
                 val existing = billItemsArray.getJSONObject(k)
-                if (existing.optString("stockDocId", "") == stockDocId) {
+                val exLot = existing.optString("batchId", "")
+                val exDoc = existing.optString("stockDocId", "")
+                if ((stockDocId.isNotEmpty() && exDoc == stockDocId) || exLot.equals(batchId, ignoreCase = true)) {
                     alreadyUsedBags += existing.optInt("bags", 0)
                     alreadyUsedKgs += existing.optDouble("netKgs", 0.0)
                 }
             }
 
-            val remainingBags = (availBags - alreadyUsedBags).coerceAtLeast(0)
-            val remainingKgs = (availKgs - alreadyUsedKgs).coerceAtLeast(0.0)
+            val remainingBags = if (availBags == Int.MAX_VALUE) Int.MAX_VALUE else (availBags - alreadyUsedBags).coerceAtLeast(0)
+            val remainingKgs = if (availKgs == Double.MAX_VALUE) Double.MAX_VALUE else (availKgs - alreadyUsedKgs).coerceAtLeast(0.0)
 
             val bags = if (isCoconut) 0 else (binding.etSalesBags.text.toString().toIntOrNull() ?: 0)
             val kgs = binding.etSalesKgs.text.toString().toDoubleOrNull() ?: 0.0
@@ -249,23 +324,19 @@ class SalesActivity : AppCompatActivity() {
                 Toast.makeText(this, "Enter valid Bags or Net Kgs", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            if (rate <= 0.0) {
-                Toast.makeText(this, "Enter valid Rate", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
 
             if (kgs > remainingKgs + 0.01) {
                 Toast.makeText(
                     this,
-                    String.format(Locale.getDefault(), "Insufficient Stock! %s (%s) only has %.2f Kgs left.", supplierName, batchId, remainingKgs),
+                    String.format(Locale.getDefault(), "Insufficient Stock! Lot %s (%s) only has %.2f Kgs left.", batchId, supplierName, remainingKgs),
                     Toast.LENGTH_LONG
                 ).show()
                 return@setOnClickListener
             }
-            if (!isCoconut && bags > remainingBags) {
+            if (!isCoconut && remainingBags != Int.MAX_VALUE && bags > remainingBags) {
                 Toast.makeText(
                     this,
-                    "Insufficient Bags! $supplierName ($batchId) only has $remainingBags Bags left.",
+                    "Insufficient Bags! Lot $batchId ($supplierName) only has $remainingBags Bags left.",
                     Toast.LENGTH_LONG
                 ).show()
                 return@setOnClickListener
@@ -287,7 +358,9 @@ class SalesActivity : AppCompatActivity() {
             }
 
             val baseAmt = kgs * rate
-            val rowTotal = baseAmt + bagChg + weighCoolie
+            val rawLineAmt = baseAmt + bagChg + weighCoolie
+            val roundoffVal = etLineRoundoff.text.toString().toDoubleOrNull() ?: computeAutoRoundoff(rawLineAmt)
+            val rowTotal = rawLineAmt + roundoffVal
 
             val rowObj = JSONObject()
             rowObj.put("itemName", itemName)
@@ -300,29 +373,42 @@ class SalesActivity : AppCompatActivity() {
             rowObj.put("amount", baseAmt)
             rowObj.put("bagCharge", bagChg)
             rowObj.put("weighCoolie", weighCoolie)
+            rowObj.put("roundoff", roundoffVal)
             rowObj.put("rowTotal", rowTotal)
 
-            billItemsArray.put(rowObj)
+            if (editingGridRowIndex in 0 until billItemsArray.length()) {
+                billItemsArray.put(editingGridRowIndex, rowObj)
+                Toast.makeText(this, "Row updated with Stock ID: $batchId", Toast.LENGTH_SHORT).show()
+            } else {
+                billItemsArray.put(rowObj)
+            }
+
+            clearGridRowEditState()
             refreshBillItemsGrid()
             updateSelectedBatchAvailabilityBanner()
 
+            isManualRoundoffEdited = false
             binding.etSalesBags.setText("")
             binding.etSalesKgs.setText("")
             binding.etSalesRate.setText("")
             binding.etSalesBagCharge.setText("")
             etSalesWeighCoolie.setText("")
             binding.tvLineAmountPreview.text = "Rs. 0.00"
+            isUpdatingRoundoffAuto = true
+            etLineRoundoff.setText("0.00")
+            isUpdatingRoundoffAuto = false
+            tvLineFinalTotal.text = "Rs. 0.00"
         }
 
         binding.btnSaveSalesBill.setOnClickListener {
             val billNo = binding.etSalesBillNo.text.toString().trim()
 
-            if (selectedCustomerId.isEmpty() && selectedCustomerName.isEmpty()) {
-                Toast.makeText(this, "Please select a Customer", Toast.LENGTH_SHORT).show()
+            if (billItemsArray.length() == 0) {
+                Toast.makeText(this, "Add item(s) to the bill grid first using + ADD ITEM TO BILL!", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
-            if (billItemsArray.length() == 0) {
-                Toast.makeText(this, "Add at least one item to the bill", Toast.LENGTH_SHORT).show()
+            if (selectedCustomerId.isEmpty() && selectedCustomerName.isEmpty()) {
+                Toast.makeText(this, "Please select a Customer", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             if (isEditMode && editingSaleDocId.isEmpty()) {
@@ -330,9 +416,26 @@ class SalesActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            val activeLotBoxVal = etStockLotId.text.toString().trim()
+            if (activeLotBoxVal.isNotEmpty() && billItemsArray.length() > 0) {
+                val targetIdx = if (editingGridRowIndex in 0 until billItemsArray.length()) editingGridRowIndex else 0
+                val targetRow = billItemsArray.getJSONObject(targetIdx)
+                val currentRowLot = targetRow.optString("batchId", "")
+                if (!currentRowLot.equals(activeLotBoxVal, ignoreCase = true)) {
+                    val resolvedObj = findBatchByLotId(activeLotBoxVal, targetRow.optString("itemName", ""))
+                    targetRow.put("batchId", resolvedObj?.optString("batchId", activeLotBoxVal) ?: activeLotBoxVal)
+                    targetRow.put("stockDocId", resolvedObj?.optString("docId", "") ?: "")
+                    if (resolvedObj != null) {
+                        targetRow.put("supplierName", resolvedObj.optString("supplierName", targetRow.optString("supplierName", "")))
+                    }
+                    billItemsArray.put(targetIdx, targetRow)
+                    refreshBillItemsGrid()
+                }
+            }
+
             val cashPaid = etSplitCash.text.toString().toDoubleOrNull() ?: 0.0
             val gpayPaid = etSplitGpay.text.toString().toDoubleOrNull() ?: 0.0
-            val cashPayerName = if (cashPaid > 0.0) etCashPayerName.text.toString().trim() else ""
+            val typedPayerName = etCashPayerName.text.toString().trim()
             val totalPaid = cashPaid + gpayPaid
 
             if (totalPaid > grandTotalBill + 0.01) {
@@ -346,7 +449,19 @@ class SalesActivity : AppCompatActivity() {
 
             val creditBal = (grandTotalBill - totalPaid).coerceAtLeast(0.0)
             val isCreditSale = creditBal > 0.005
-            val computedPayMode = if (isCreditSale) "Credit" else "Cash"
+
+            val isCashSaleMode = isCashCustomerSelected ||
+                selectedCustomerName.equals("Cash", ignoreCase = true) ||
+                selectedCustomerName.startsWith("Cash ", ignoreCase = true) ||
+                cashPaid > 0.005
+
+            // For Cash sales, customerName is always saved as "Cash" and person name in separate field
+            val dbCustomerName = if (isCashSaleMode) "Cash" else selectedCustomerName
+            val dbPersonName = if (isCashSaleMode) typedPayerName else ""
+
+            val computedPayMode = resolvePayModeLabel(cashPaid, gpayPaid, creditBal)
+            val receiptModeLabel = resolveReceiptModeLabel(cashPaid, gpayPaid)
+
             val status = if (isCreditSale) {
                 if (totalPaid > 0.005) "Partial" else "Unpaid"
             } else {
@@ -357,13 +472,15 @@ class SalesActivity : AppCompatActivity() {
 
             val billBitmap = generateBillReceiptBitmap()
             val targetPhone = selectedCustomerPhone
-            val targetCustName = selectedCustomerName
+            val targetCustId = selectedCustomerId
+            val targetDate = selectedDateStr
 
             val itemsForDb = arrayListOf<Any>()
             var totalBagsAll = 0
             var totalKgsAll = 0.0
             var totalBagChargesAll = 0.0
             var totalWeighCoolieAll = 0.0
+            var totalRoundoffAll = 0.0
             var firstItemName = ""
             var firstBatchId = ""
             var firstSupplierName = ""
@@ -371,43 +488,50 @@ class SalesActivity : AppCompatActivity() {
             for (i in 0 until billItemsArray.length()) {
                 val obj = billItemsArray.getJSONObject(i)
                 val iName = obj.getString("itemName")
-                val sDocId = obj.optString("stockDocId", "")
                 val bId = obj.optString("batchId", "")
-                val sName = obj.optString("supplierName", "")
+                val resolvedFromBox = findBatchByLotId(bId, iName)
+                val sDocId = resolvedFromBox?.optString("docId", "") ?: obj.optString("stockDocId", "")
+                val finalBatchId = resolvedFromBox?.optString("batchId", bId)?.ifEmpty { bId } ?: bId
+                val sName = resolvedFromBox?.optString("supplierName", obj.optString("supplierName", "")) ?: obj.optString("supplierName", "")
                 val bgs = obj.getInt("bags")
                 val kgs = obj.getDouble("netKgs")
                 val rt = obj.getDouble("rate")
                 val amt = obj.getDouble("amount")
                 val bChg = obj.getDouble("bagCharge")
                 val wCoolie = obj.optDouble("weighCoolie", 0.0)
+                val rndOff = obj.optDouble("roundoff", 0.0)
 
                 if (i == 0) {
                     firstItemName = iName
-                    firstBatchId = bId
+                    firstBatchId = finalBatchId
                     firstSupplierName = sName
                 }
                 totalBagsAll += bgs
                 totalKgsAll += kgs
                 totalBagChargesAll += bChg
                 totalWeighCoolieAll += wCoolie
+                totalRoundoffAll += rndOff
 
                 val itemMap = hashMapOf<String, Any>(
                     "itemName" to iName,
                     "stockDocId" to sDocId,
-                    "stockId" to bId,
-                    "batchId" to bId,
+                    "stockId" to finalBatchId,
+                    "batchId" to finalBatchId,
                     "supplierName" to sName,
                     "bags" to bgs,
                     "netKgs" to kgs,
                     "rate" to rt,
                     "amount" to amt,
                     "bagCharge" to bChg,
-                    "weighCoolie" to wCoolie
+                    "weighCoolie" to wCoolie,
+                    "roundoff" to rndOff
                 )
                 itemsForDb.add(itemMap)
             }
 
             if (isEditMode && editingSaleDocId.isNotEmpty()) {
+                val saleDocIdForReceipt = editingSaleDocId
+
                 for (i in 0 until oldSaleItemsJson.length()) {
                     val oldObj = oldSaleItemsJson.getJSONObject(i)
                     restoreStockToSpecificBatch(
@@ -421,10 +545,16 @@ class SalesActivity : AppCompatActivity() {
 
                 for (i in 0 until billItemsArray.length()) {
                     val obj = billItemsArray.getJSONObject(i)
+                    val iName = obj.getString("itemName")
+                    val bId = obj.optString("batchId", "")
+                    val resolvedFromBox = findBatchByLotId(bId, iName)
+                    val sDocId = resolvedFromBox?.optString("docId", "") ?: obj.optString("stockDocId", "")
+                    val finalBatchId = resolvedFromBox?.optString("batchId", bId)?.ifEmpty { bId } ?: bId
+
                     deductStockFromSpecificBatch(
-                        obj.optString("stockDocId", ""),
-                        obj.optString("batchId", ""),
-                        obj.getString("itemName"),
+                        sDocId,
+                        finalBatchId,
+                        iName,
                         obj.getInt("bags"),
                         obj.getDouble("netKgs")
                     )
@@ -441,22 +571,26 @@ class SalesActivity : AppCompatActivity() {
                     "billNo" to billNo,
                     "date" to selectedDateStr,
                     "customerId" to selectedCustomerId,
-                    "customerName" to selectedCustomerName,
+                    "customerName" to dbCustomerName,
+                    "cashPersonName" to dbPersonName,
+                    "personName" to dbPersonName,
                     "payMode" to computedPayMode,
+                    "paymentMode" to computedPayMode,
                     "cash" to cashPaid,
                     "gpay" to gpayPaid,
                     "credit" to creditBal,
-                    "cashPersonName" to cashPayerName,
                     "cashAmount" to cashPaid,
                     "gpayAmount" to gpayPaid,
                     "items" to itemsForDb,
                     "itemName" to firstItemName,
                     "batchId" to firstBatchId,
+                    "stockId" to firstBatchId,
                     "supplierName" to firstSupplierName,
                     "bags" to totalBagsAll,
                     "netKgs" to totalKgsAll,
                     "totalBagCharges" to totalBagChargesAll,
                     "totalWeighCoolie" to totalWeighCoolieAll,
+                    "roundoff" to totalRoundoffAll,
                     "grandTotal" to grandTotalBill,
                     "paidAmount" to totalPaid,
                     "balanceAmount" to creditBal,
@@ -465,13 +599,25 @@ class SalesActivity : AppCompatActivity() {
 
                 db.collection("sales").document(editingSaleDocId).update(updateData)
                     .addOnSuccessListener {
-                        Toast.makeText(this, "Sales Bill $billNo Updated ($computedPayMode Sales)!", Toast.LENGTH_SHORT).show()
+                        syncAutoReceiptForSale(
+                            saleDocId = saleDocIdForReceipt,
+                            billNo = billNo,
+                            dateStr = targetDate,
+                            custId = targetCustId,
+                            custName = dbCustomerName,
+                            cashPaid = cashPaid,
+                            gpayPaid = gpayPaid,
+                            receiptMode = receiptModeLabel,
+                            personName = dbPersonName
+                        )
+                        val recMsg = if (totalPaid > 0.005) " + Auto Receipt ($receiptModeLabel)" else ""
+                        Toast.makeText(this, "Sales Bill $billNo Updated ($computedPayMode)$recMsg!", Toast.LENGTH_SHORT).show()
                         editingSaleDocId = ""
                         oldSaleCreditBalance = 0.0
                         while (oldSaleItemsJson.length() > 0) oldSaleItemsJson.remove(0)
                         resetForm()
                         loadSalesForEditFilter()
-                        promptWhatsappJpgAfterSave(billNo, targetCustName, targetPhone, billBitmap)
+                        promptWhatsappJpgAfterSave(billNo, dbCustomerName, targetPhone, billBitmap)
                     }
                     .addOnFailureListener {
                         binding.btnSaveSalesBill.isEnabled = true
@@ -480,10 +626,16 @@ class SalesActivity : AppCompatActivity() {
             } else {
                 for (i in 0 until billItemsArray.length()) {
                     val obj = billItemsArray.getJSONObject(i)
+                    val iName = obj.getString("itemName")
+                    val bId = obj.optString("batchId", "")
+                    val resolvedFromBox = findBatchByLotId(bId, iName)
+                    val sDocId = resolvedFromBox?.optString("docId", "") ?: obj.optString("stockDocId", "")
+                    val finalBatchId = resolvedFromBox?.optString("batchId", bId)?.ifEmpty { bId } ?: bId
+
                     deductStockFromSpecificBatch(
-                        obj.optString("stockDocId", ""),
-                        obj.optString("batchId", ""),
-                        obj.getString("itemName"),
+                        sDocId,
+                        finalBatchId,
+                        iName,
                         obj.getInt("bags"),
                         obj.getDouble("netKgs")
                     )
@@ -495,22 +647,26 @@ class SalesActivity : AppCompatActivity() {
                     "billNo" to billNo,
                     "date" to selectedDateStr,
                     "customerId" to selectedCustomerId,
-                    "customerName" to selectedCustomerName,
+                    "customerName" to dbCustomerName,
+                    "cashPersonName" to dbPersonName,
+                    "personName" to dbPersonName,
                     "payMode" to computedPayMode,
+                    "paymentMode" to computedPayMode,
                     "cash" to cashPaid,
                     "gpay" to gpayPaid,
                     "credit" to creditBal,
-                    "cashPersonName" to cashPayerName,
                     "cashAmount" to cashPaid,
                     "gpayAmount" to gpayPaid,
                     "items" to itemsForDb,
                     "itemName" to firstItemName,
                     "batchId" to firstBatchId,
+                    "stockId" to firstBatchId,
                     "supplierName" to firstSupplierName,
                     "bags" to totalBagsAll,
                     "netKgs" to totalKgsAll,
                     "totalBagCharges" to totalBagChargesAll,
                     "totalWeighCoolie" to totalWeighCoolieAll,
+                    "roundoff" to totalRoundoffAll,
                     "grandTotal" to grandTotalBill,
                     "paidAmount" to totalPaid,
                     "balanceAmount" to creditBal,
@@ -523,9 +679,21 @@ class SalesActivity : AppCompatActivity() {
                         if (selectedCustomerId.isNotEmpty() && creditBal > 0.0) {
                             adjustCustomerBalance(selectedCustomerId, creditBal)
                         }
-                        Toast.makeText(this, "Saved as $computedPayMode Sales ($billNo)!", Toast.LENGTH_SHORT).show()
+                        syncAutoReceiptForSale(
+                            saleDocId = saleId,
+                            billNo = billNo,
+                            dateStr = targetDate,
+                            custId = targetCustId,
+                            custName = dbCustomerName,
+                            cashPaid = cashPaid,
+                            gpayPaid = gpayPaid,
+                            receiptMode = receiptModeLabel,
+                            personName = dbPersonName
+                        )
+                        val recMsg = if (totalPaid > 0.005) " & Auto Receipt ($receiptModeLabel) Added!" else "!"
+                        Toast.makeText(this, "Saved as $computedPayMode Sales ($billNo)$recMsg", Toast.LENGTH_SHORT).show()
                         resetForm()
-                        promptWhatsappJpgAfterSave(billNo, targetCustName, targetPhone, billBitmap)
+                        promptWhatsappJpgAfterSave(billNo, dbCustomerName, targetPhone, billBitmap)
                     }
                     .addOnFailureListener {
                         binding.btnSaveSalesBill.isEnabled = true
@@ -538,68 +706,236 @@ class SalesActivity : AppCompatActivity() {
         refreshBillItemsGrid()
     }
 
-    /**
-     * Converts the entire Sales Entry form into a clean bordered TableLayout
-     * in exact order:
-     * 1. Bill Date (Bill No hidden)
-     * 2. Select Item
-     * 3. Select Stock
-     * 4. Select Name (+ Previous Balance)
-     * 5. Coconut -> Kgs, Rate, Amount | Other than Coconut -> Bags, Kgs, Rate, Bag Rate, Weigh Coolie, Total Amount
-     * 6. Pay Mode (Cash | GPay | Credit in single line + Cash Given By)
-     * Followed by + ADD ITEM TO BILL button right below the table.
-     */
-    private fun buildAllInputsAsTableLayout() {
-        val addBtnParent = binding.btnAddSalesItem.parent as? ViewGroup ?: return
+    private fun resolvePayModeLabel(cashPaid: Double, gpayPaid: Double, creditBal: Double): String {
+        val hasCash = cashPaid > 0.005
+        val hasGpay = gpayPaid > 0.005
+        val hasCredit = creditBal > 0.005
 
-        binding.etSalesBillNo.visibility = View.GONE
-        binding.spSalesPayMode.visibility = View.GONE
+        return when {
+            hasCredit && !hasCash && !hasGpay -> "Credit"
+            hasCredit && hasGpay && !hasCash -> "Credit + GPay"
+            hasCredit && hasCash && !hasGpay -> "Credit + Cash"
+            hasCredit && hasCash && hasGpay -> "Credit + Cash/GPay"
+            hasGpay && !hasCash -> "GPay / UPI"
+            hasCash && hasGpay -> "Cash + GPay"
+            hasCash -> "Cash"
+            else -> "Cash"
+        }
+    }
 
-        val oldDateParent = binding.etSalesDate.parent as? ViewGroup
-        val oldBillParent = binding.etSalesBillNo.parent as? ViewGroup
-        val oldCustParent = binding.etSalesCustomer.parent as? ViewGroup
-        val oldPayParent = binding.spSalesPayMode.parent as? ViewGroup
+    private fun resolveReceiptModeLabel(cashPaid: Double, gpayPaid: Double): String {
+        val hasCash = cashPaid > 0.005
+        val hasGpay = gpayPaid > 0.005
+        return when {
+            hasCash && hasGpay -> "Cash + GPay"
+            hasGpay -> "GPay / UPI"
+            hasCash -> "Cash"
+            else -> ""
+        }
+    }
 
-        fun detachView(v: View) {
-            (v.parent as? ViewGroup)?.removeView(v)
-            v.visibility = View.VISIBLE
+    private fun syncAutoReceiptForSale(
+        saleDocId: String,
+        billNo: String,
+        dateStr: String,
+        custId: String,
+        custName: String,
+        cashPaid: Double,
+        gpayPaid: Double,
+        receiptMode: String,
+        personName: String
+    ) {
+        val autoReceiptDocId = "AUTO_SAL_$saleDocId"
+        val totalReceived = cashPaid + gpayPaid
+
+        if (totalReceived <= 0.005) {
+            db.collection("receipts").document(autoReceiptDocId).delete()
+            return
         }
 
-        detachView(binding.etSalesDate)
-        detachView(binding.spSalesItem)
-        detachView(binding.etSalesCustomer)
-        detachView(binding.tvSalesCustBalance)
-        detachView(binding.etSalesBags)
-        detachView(binding.etSalesKgs)
-        detachView(binding.etSalesRate)
-        detachView(binding.etSalesBagCharge)
-        detachView(binding.tvLineAmountPreview)
-        detachView(binding.btnAddSalesItem)
+        val cleanBillNo = billNo.ifEmpty { saleDocId.takeLast(6) }
+        val receiptNo = "REC-$cleanBillNo"
+        val remarksText = if (personName.isNotEmpty()) {
+            "Auto Receipt for $cleanBillNo ($receiptMode - Person: $personName)"
+        } else {
+            "Auto Receipt for $cleanBillNo ($receiptMode)"
+        }
 
-        listOfNotNull(oldDateParent, oldBillParent, oldCustParent, oldPayParent).forEach { p ->
-            if (p != addBtnParent && p.id != binding.root.id) {
-                p.visibility = View.GONE
-                val gp = p.parent as? ViewGroup
-                if (gp != null && gp != addBtnParent && gp.id != binding.root.id) {
-                    gp.visibility = View.GONE
+        val receiptData = hashMapOf<String, Any>(
+            "id" to autoReceiptDocId,
+            "receiptNo" to receiptNo,
+            "date" to dateStr,
+            "customerId" to custId,
+            "customerName" to custName,
+            "cashPersonName" to personName,
+            "personName" to personName,
+            "payMode" to receiptMode,
+            "paymentMode" to receiptMode,
+            "mode" to receiptMode,
+            "cash" to cashPaid,
+            "gpay" to gpayPaid,
+            "cashAmount" to cashPaid,
+            "gpayAmount" to gpayPaid,
+            "amount" to totalReceived,
+            "discount" to 0.0,
+            "less" to 0.0,
+            "billNo" to cleanBillNo,
+            "saleDocId" to saleDocId,
+            "source" to "AUTO_SALES",
+            "remarks" to remarksText,
+            "timestamp" to System.currentTimeMillis()
+        )
+
+        db.collection("receipts").document(autoReceiptDocId).set(receiptData)
+    }
+
+    private fun computeAutoRoundoff(rawAmount: Double): Double {
+        if (rawAmount <= 0.0) return 0.0
+        val nearestRupee = rawAmount.roundToLong().toDouble()
+        val diff = nearestRupee - rawAmount
+        return if (kotlin.math.abs(diff) < 0.004) 0.0 else diff
+    }
+
+    private fun computeCurrentRawAmount(): Double {
+        val itemName = binding.spSalesItem.selectedItem?.toString() ?: "Coconut"
+        val isCoconut = itemName.equals("Coconut", ignoreCase = true)
+        val kgs = binding.etSalesKgs.text.toString().toDoubleOrNull() ?: 0.0
+        val rate = binding.etSalesRate.text.toString().toDoubleOrNull() ?: 0.0
+        val bagChg = if (isCoconut) 0.0 else (binding.etSalesBagCharge.text.toString().toDoubleOrNull() ?: 0.0)
+        val weighCoolie = if (isCoconut) 0.0 else (etSalesWeighCoolie.text.toString().toDoubleOrNull() ?: 0.0)
+        return (kgs * rate) + bagChg + weighCoolie
+    }
+
+    private fun updateFinalTotalFromAmountAndRoundoff() {
+        val rawAmt = computeCurrentRawAmount()
+        val rnd = etLineRoundoff.text.toString().toDoubleOrNull() ?: 0.0
+        val finalTot = rawAmt + rnd
+        tvLineFinalTotal.text = String.format(Locale.getDefault(), "Rs. %.2f", finalTot)
+        recalculateSplitCredit()
+    }
+
+    private fun findBatchByLotId(lotId: String, itemName: String = ""): JSONObject? {
+        val cleanLot = lotId.trim()
+        if (cleanLot.isEmpty()) return null
+
+        if (itemName.isNotEmpty()) {
+            for (i in 0 until allStockBatchesJson.length()) {
+                val obj = allStockBatchesJson.getJSONObject(i)
+                val bItem = obj.optString("itemName", "")
+                val bId = obj.optString("batchId", "")
+                val dId = obj.optString("docId", "")
+                if (bItem.equals(itemName, ignoreCase = true) &&
+                    (bId.equals(cleanLot, ignoreCase = true) || dId.equals(cleanLot, ignoreCase = true))
+                ) {
+                    return obj
                 }
             }
         }
 
-        for (i in 0 until addBtnParent.childCount) {
-            val child = addBtnParent.getChildAt(i)
-            val hasModeBtn = (child as? ViewGroup)?.findViewById<View>(binding.btnModeNewSales.id) != null
-            if (!hasModeBtn &&
-                child.id != binding.tvSalesHeader.id &&
-                child.id != binding.layoutEditSalesPanel.id &&
-                child.id != binding.btnImportSalesCsv.id &&
-                child.id != binding.tlSalesItemsGrid.id &&
-                child.id != binding.tvSalesGrandTotal.id &&
-                child.id != binding.btnSaveSalesBill.id
-            ) {
-                child.visibility = View.GONE
+        for (i in 0 until allStockBatchesJson.length()) {
+            val obj = allStockBatchesJson.getJSONObject(i)
+            val bId = obj.optString("batchId", "")
+            val dId = obj.optString("docId", "")
+            if (bId.equals(cleanLot, ignoreCase = true) || dId.equals(cleanLot, ignoreCase = true)) {
+                return obj
             }
         }
+        return null
+    }
+
+    private fun clearGridRowEditState() {
+        editingGridRowIndex = -1
+        pendingEditBatchDocId = ""
+        pendingEditBatchId = ""
+        binding.btnAddSalesItem.text = "+ ADD ITEM TO BILL"
+        binding.btnAddSalesItem.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#2E7D32"))
+    }
+
+    private fun loadGridRowIntoForm(rowIdx: Int) {
+        if (rowIdx !in 0 until billItemsArray.length()) return
+        val obj = billItemsArray.getJSONObject(rowIdx)
+        editingGridRowIndex = rowIdx
+
+        val iName = obj.optString("itemName", "Coconut")
+        val sDocId = obj.optString("stockDocId", "")
+        val bId = obj.optString("batchId", "")
+        val bgs = obj.optInt("bags", 0)
+        val kgs = obj.optDouble("netKgs", 0.0)
+        val rt = obj.optDouble("rate", 0.0)
+        val bChg = obj.optDouble("bagCharge", 0.0)
+        val wCoolie = obj.optDouble("weighCoolie", 0.0)
+        val hasSavedRoundoff = obj.has("roundoff")
+        val savedRoundoff = obj.optDouble("roundoff", 0.0)
+
+        pendingEditBatchDocId = sDocId
+        pendingEditBatchId = bId
+
+        isSyncingLotBoxFromSpinner = true
+        etStockLotId.setText(bId)
+        isSyncingLotBoxFromSpinner = false
+
+        val itemPos = itemNames.indexOfFirst { it.equals(iName, ignoreCase = true) }
+        if (itemPos >= 0) {
+            binding.spSalesItem.setSelection(itemPos)
+            filterBatchesForSelectedItem(iName)
+        } else {
+            filterBatchesForSelectedItem(iName)
+        }
+
+        selectBatchInSpinner(sDocId, bId)
+
+        binding.etSalesBags.setText(if (bgs > 0) "$bgs" else "")
+        binding.etSalesKgs.setText(if (kgs > 0.0) String.format(Locale.getDefault(), "%.2f", kgs) else "")
+        binding.etSalesRate.setText(String.format(Locale.getDefault(), "%.2f", rt))
+        binding.etSalesBagCharge.setText(if (bChg > 0.0) String.format(Locale.getDefault(), "%.2f", bChg) else "")
+        etSalesWeighCoolie.setText(if (wCoolie > 0.0) String.format(Locale.getDefault(), "%.2f", wCoolie) else "")
+
+        updateLineAmountPreview()
+        if (hasSavedRoundoff) {
+            isManualRoundoffEdited = true
+            isUpdatingRoundoffAuto = true
+            etLineRoundoff.setText(String.format(Locale.getDefault(), "%.2f", savedRoundoff))
+            isUpdatingRoundoffAuto = false
+            updateFinalTotalFromAmountAndRoundoff()
+        }
+
+        binding.btnAddSalesItem.text = "UPDATE ROW #${rowIdx + 1} (LOT ID)"
+        binding.btnAddSalesItem.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1565C0"))
+        updateSelectedBatchAvailabilityBanner()
+        Toast.makeText(this, "Row #${rowIdx + 1}: Edit Stock Lot ID '$bId' in TextBox & tap UPDATE", Toast.LENGTH_LONG).show()
+    }
+
+    private fun selectBatchInSpinner(targetDocId: String, targetBatchId: String) {
+        if (targetDocId.isEmpty() && targetBatchId.isEmpty()) return
+        var batchPos = -1
+        for (i in 0 until filteredBatchesJson.length()) {
+            val bObj = filteredBatchesJson.getJSONObject(i)
+            val dId = bObj.optString("docId", "")
+            val code = bObj.optString("batchId", "")
+            if ((targetDocId.isNotEmpty() && dId == targetDocId) ||
+                (targetBatchId.isNotEmpty() && code.equals(targetBatchId, ignoreCase = true))
+            ) {
+                batchPos = i
+                break
+            }
+        }
+        if (batchPos in 0 until batchDisplayList.size) {
+            isSyncingSpinnerFromLotBox = true
+            spSalesStockBatch.setSelection(batchPos)
+            isSyncingSpinnerFromLotBox = false
+        }
+    }
+
+    private fun populateFormTableRows() {
+        val formTable = binding.tlSalesEntryForm
+
+        etStockLotId = EditText(this)
+        etStockLotId.hint = "Stock Lot ID (type or pick below)"
+        etStockLotId.textSize = 13f
+        etStockLotId.setTypeface(null, Typeface.BOLD)
+        etStockLotId.setSingleLine(true)
+        etStockLotId.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+        etStockLotId.setBackgroundResource(android.R.drawable.edit_text)
 
         spSalesStockBatch = Spinner(this)
         spSalesStockBatch.setBackgroundResource(android.R.drawable.btn_dropdown)
@@ -617,6 +953,24 @@ class SalesActivity : AppCompatActivity() {
         etSalesWeighCoolie.hint = "0.00"
         etSalesWeighCoolie.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         etSalesWeighCoolie.setBackgroundResource(android.R.drawable.edit_text)
+
+        etLineRoundoff = EditText(this)
+        etLineRoundoff.hint = "0.00"
+        etLineRoundoff.textSize = 14f
+        etLineRoundoff.setTypeface(null, Typeface.BOLD)
+        etLineRoundoff.setTextColor(Color.parseColor("#0D47A1"))
+        etLineRoundoff.setText("0.00")
+        etLineRoundoff.inputType = InputType.TYPE_CLASS_NUMBER or
+            InputType.TYPE_NUMBER_FLAG_DECIMAL or
+            InputType.TYPE_NUMBER_FLAG_SIGNED
+        etLineRoundoff.setBackgroundResource(android.R.drawable.edit_text)
+
+        tvLineFinalTotal = TextView(this)
+        tvLineFinalTotal.text = "Rs. 0.00"
+        tvLineFinalTotal.textSize = 15.5f
+        tvLineFinalTotal.setTypeface(null, Typeface.BOLD)
+        tvLineFinalTotal.setTextColor(Color.parseColor("#1B5E20"))
+        tvLineFinalTotal.setPadding(6, 10, 6, 10)
 
         fun buildInlinePayBox(hintLabel: String, readOnly: Boolean): EditText {
             val et = EditText(this)
@@ -643,7 +997,7 @@ class SalesActivity : AppCompatActivity() {
         etSplitCredit = buildInlinePayBox("Credit", true)
 
         etCashPayerName = EditText(this)
-        etCashPayerName.hint = "Enter cash payer name..."
+        etCashPayerName.hint = "Enter person name..."
         etCashPayerName.textSize = 13f
         etCashPayerName.setSingleLine(true)
         etCashPayerName.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
@@ -659,18 +1013,7 @@ class SalesActivity : AppCompatActivity() {
         etSplitCash.addTextChangedListener(splitWatcher)
         etSplitGpay.addTextChangedListener(splitWatcher)
 
-        val formTable = TableLayout(this)
-        formTable.setBackgroundColor(Color.parseColor("#BDBDBD"))
-        formTable.setPadding(1, 1, 1, 1)
-        formTable.setColumnStretchable(1, true)
-        val tableLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        tableLp.setMargins(0, 6, 0, 10)
-        formTable.layoutParams = tableLp
-
-        fun addFormRow(labelText: String, inputView: View, labelBgHex: String = "#F1F8E9"): TableRow {
+        fun createTableRow(labelText: String, contentView: View, labelBgHex: String = "#F1F8E9"): TableRow {
             val tr = TableRow(this)
             tr.setBackgroundColor(Color.parseColor("#BDBDBD"))
 
@@ -681,7 +1024,7 @@ class SalesActivity : AppCompatActivity() {
             lbl.setTextColor(Color.parseColor("#1B5E20"))
             lbl.setBackgroundColor(Color.parseColor(labelBgHex))
             lbl.gravity = Gravity.CENTER_VERTICAL
-            lbl.setPadding(14, 14, 14, 14)
+            lbl.setPadding(12, 12, 12, 12)
             val lLp = TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.MATCH_PARENT)
             lLp.setMargins(1, 1, 1, 1)
             lbl.layoutParams = lLp
@@ -690,132 +1033,80 @@ class SalesActivity : AppCompatActivity() {
             rightCell.orientation = LinearLayout.VERTICAL
             rightCell.setBackgroundColor(Color.WHITE)
             rightCell.gravity = Gravity.CENTER_VERTICAL
-            rightCell.setPadding(10, 6, 10, 6)
+            rightCell.setPadding(6, 6, 6, 6)
             val rLp = TableRow.LayoutParams(0, TableRow.LayoutParams.MATCH_PARENT, 1f)
             rLp.setMargins(1, 1, 1, 1)
             rightCell.layoutParams = rLp
 
-            inputView.layoutParams = LinearLayout.LayoutParams(
+            contentView.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            rightCell.addView(inputView)
+            rightCell.addView(contentView)
 
             tr.addView(lbl)
             tr.addView(rightCell)
-            formTable.addView(tr)
             return tr
         }
 
-        // 1. Bill Date
-        addFormRow("1. Bill Date", binding.etSalesDate)
-
-        // 2. Select Item
-        addFormRow("2. Select Item", binding.spSalesItem)
-
-        // 3. Select Stock
-        val stockCellBox = LinearLayout(this)
-        stockCellBox.orientation = LinearLayout.VERTICAL
+        val stockBox = LinearLayout(this)
+        stockBox.orientation = LinearLayout.VERTICAL
+        etStockLotId.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
         spSalesStockBatch.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             (42 * resources.displayMetrics.density).toInt()
         )
         tvSelectedBatchAvail.setPadding(4, 2, 4, 2)
-        stockCellBox.addView(spSalesStockBatch)
-        stockCellBox.addView(tvSelectedBatchAvail)
-        addFormRow("3. Select Stock", stockCellBox)
+        stockBox.addView(etStockLotId)
+        stockBox.addView(spSalesStockBatch)
+        stockBox.addView(tvSelectedBatchAvail)
+        val rowStock = createTableRow("3. Select Stock", stockBox)
+        formTable.addView(rowStock, 2)
 
-        // 4. Select Name
-        val custCellBox = LinearLayout(this)
-        custCellBox.orientation = LinearLayout.VERTICAL
-        binding.etSalesCustomer.hint = "Tap to select customer..."
-        binding.etSalesCustomer.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        binding.tvSalesCustBalance.textSize = 12f
-        binding.tvSalesCustBalance.setPadding(4, 2, 4, 2)
-        custCellBox.addView(binding.etSalesCustomer)
-        custCellBox.addView(binding.tvSalesCustBalance)
-        addFormRow("4. Select Name", custCellBox)
+        rowWeighCoolie = createTableRow("Weigh Coolie", etSalesWeighCoolie, "#FFFDE7")
+        rowWeighCoolie.visibility = View.GONE
+        val bagRateIdx = formTable.indexOfChild(binding.trSalesBagRate)
+        if (bagRateIdx >= 0) {
+            formTable.addView(rowWeighCoolie, bagRateIdx + 1)
+        } else {
+            formTable.addView(rowWeighCoolie)
+        }
 
-        // 5A. Bags (Non-Coconut only)
-        binding.etSalesBags.hint = "Enter Bags"
-        rowBags = addFormRow("Bags", binding.etSalesBags, "#FFFDE7")
+        val rowRoundoff = createTableRow("Roundoff", etLineRoundoff, "#E8EAF6")
+        val rowFinalTotal = createTableRow("Total", tvLineFinalTotal, "#C8E6C9")
 
-        // 5B. Net Kgs
-        binding.etSalesKgs.hint = "Enter Kgs"
-        addFormRow("Kgs", binding.etSalesKgs)
+        var amountRowIdx = -1
+        for (i in 0 until formTable.childCount) {
+            val child = formTable.getChildAt(i)
+            if (child is ViewGroup && child.findViewById<View>(binding.tvLineAmountPreview.id) != null) {
+                amountRowIdx = i
+                break
+            }
+        }
+        val afterAmountInsertIdx = if (amountRowIdx >= 0) amountRowIdx + 1 else formTable.childCount
+        formTable.addView(rowRoundoff, afterAmountInsertIdx)
+        formTable.addView(rowFinalTotal, afterAmountInsertIdx + 1)
 
-        // 5C. Rate
-        binding.etSalesRate.hint = "Enter Rate"
-        addFormRow("Rate (Rs)", binding.etSalesRate)
-
-        // 5D. Bag Rate (Non-Coconut only)
-        binding.etSalesBagCharge.hint = "Enter Bag Rate"
-        rowBagRate = addFormRow("Bag Rate (Rs)", binding.etSalesBagCharge, "#FFFDE7")
-
-        // 5E. Weigh Coolie (Non-Coconut only)
-        rowWeighCoolie = addFormRow("Weigh Coolie", etSalesWeighCoolie, "#FFFDE7")
-
-        // 5F. Amount Preview
-        binding.tvLineAmountPreview.textSize = 15f
-        binding.tvLineAmountPreview.setTypeface(null, Typeface.BOLD)
-        binding.tvLineAmountPreview.setTextColor(Color.parseColor("#D84315"))
-        binding.tvLineAmountPreview.setPadding(6, 10, 6, 10)
-        addFormRow("Amount", binding.tvLineAmountPreview, "#FFF9C4")
-
-        // 6. Pay Mode (Single line Cash | GPay | Credit)
         val paySingleLine = LinearLayout(this)
         paySingleLine.orientation = LinearLayout.HORIZONTAL
         paySingleLine.weightSum = 3f
         paySingleLine.addView(etSplitCash)
         paySingleLine.addView(etSplitGpay)
         paySingleLine.addView(etSplitCredit)
-        addFormRow("6. Pay Mode", paySingleLine, "#E3F2FD")
+        rowPayMode = createTableRow("6. Pay Mode", paySingleLine, "#E3F2FD")
 
-        // 6B. Cash Given By (Visible only when Cash > 0)
-        rowCashPayer = addFormRow("Cash Given By", etCashPayerName, "#E3F2FD")
+        rowCashPayer = createTableRow("Cash Person Name", etCashPayerName, "#E3F2FD")
         rowCashPayer.visibility = View.GONE
 
-        val gridIdx = addBtnParent.indexOfChild(binding.tlSalesItemsGrid)
-        val tablePos = if (gridIdx >= 0) gridIdx else addBtnParent.childCount
-        addBtnParent.addView(formTable, tablePos)
-
-        val addBtnLp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        addBtnLp.setMargins(0, 6, 0, 12)
-        binding.btnAddSalesItem.layoutParams = addBtnLp
-        addBtnParent.addView(binding.btnAddSalesItem, tablePos + 1)
+        formTable.addView(rowPayMode, afterAmountInsertIdx + 2)
+        formTable.addView(rowCashPayer, afterAmountInsertIdx + 3)
     }
 
-    private fun recalculateSplitCredit() {
-        val cashVal = etSplitCash.text.toString().toDoubleOrNull() ?: 0.0
-        val gpayVal = etSplitGpay.text.toString().toDoubleOrNull() ?: 0.0
-        val paidSum = cashVal + gpayVal
-
-        val liveLineAmt = run {
-            val itemName = binding.spSalesItem.selectedItem?.toString() ?: "Coconut"
-            val isCoconut = itemName.equals("Coconut", ignoreCase = true)
-            val kgs = binding.etSalesKgs.text.toString().toDoubleOrNull() ?: 0.0
-            val rate = binding.etSalesRate.text.toString().toDoubleOrNull() ?: 0.0
-            val bagChg = if (isCoconut) 0.0 else (binding.etSalesBagCharge.text.toString().toDoubleOrNull() ?: 0.0)
-            val wCoolie = if (isCoconut) 0.0 else (etSalesWeighCoolie.text.toString().toDoubleOrNull() ?: 0.0)
-            (kgs * rate) + bagChg + wCoolie
-        }
-
-        val effectiveTarget = if (grandTotalBill > 0.0) grandTotalBill else liveLineAmt
-        val creditBal = (effectiveTarget - paidSum).coerceAtLeast(0.0)
-
-        rowCashPayer.visibility = if (cashVal > 0.005) View.VISIBLE else View.GONE
-        etSplitCredit.setText(String.format(Locale.getDefault(), "Cr: %.2f", creditBal))
-    }
-
-    private fun injectWhatsappButtonAfterSave() {
-        val parent = binding.btnSaveSalesBill.parent as? ViewGroup ?: return
-        val insertIdx = parent.indexOfChild(binding.btnSaveSalesBill) + 1
+    private fun enforceBottomOrderForSaveAndJpg() {
+        val rootCol = binding.llSalesRootColumn
 
         btnSendWhatsappBill = Button(this)
         btnSendWhatsappBill.text = "SEND JPG BILL (3-INCH THERMAL / WHATSAPP)"
@@ -826,16 +1117,16 @@ class SalesActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        lp.setMargins(0, 8, 0, 12)
+        lp.setMargins(0, 8, 0, 16)
         btnSendWhatsappBill.layoutParams = lp
 
         btnSendWhatsappBill.setOnClickListener {
-            if (selectedCustomerName.isEmpty()) {
-                Toast.makeText(this, "Please select a Customer first", Toast.LENGTH_SHORT).show()
+            if (billItemsArray.length() == 0) {
+                Toast.makeText(this, "Add item(s) to the grid first using + ADD ITEM TO BILL!", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
-            if (billItemsArray.length() == 0) {
-                Toast.makeText(this, "Add at least one item to send JPG bill", Toast.LENGTH_SHORT).show()
+            if (selectedCustomerName.isEmpty()) {
+                Toast.makeText(this, "Please select a Customer first", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val bmp = generateBillReceiptBitmap()
@@ -843,7 +1134,31 @@ class SalesActivity : AppCompatActivity() {
             shareBitmapJpgToWhatsapp(bmp, billNo, selectedCustomerPhone)
         }
 
-        parent.addView(btnSendWhatsappBill, insertIdx)
+        (binding.tvSalesGrandTotal.parent as? ViewGroup)?.removeView(binding.tvSalesGrandTotal)
+        (binding.btnSaveSalesBill.parent as? ViewGroup)?.removeView(binding.btnSaveSalesBill)
+
+        rootCol.addView(binding.tvSalesGrandTotal)
+        rootCol.addView(binding.btnSaveSalesBill)
+        rootCol.addView(btnSendWhatsappBill)
+    }
+
+    private fun recalculateSplitCredit() {
+        val cashVal = etSplitCash.text.toString().toDoubleOrNull() ?: 0.0
+        val gpayVal = etSplitGpay.text.toString().toDoubleOrNull() ?: 0.0
+        val paidSum = cashVal + gpayVal
+
+        val liveTotalAmt = run {
+            val rawAmt = computeCurrentRawAmount()
+            val rnd = etLineRoundoff.text.toString().toDoubleOrNull() ?: 0.0
+            rawAmt + rnd
+        }
+
+        val effectiveTarget = if (grandTotalBill > 0.0) grandTotalBill else liveTotalAmt
+        val creditBal = (effectiveTarget - paidSum).coerceAtLeast(0.0)
+
+        val typedName = etCashPayerName.text.toString().trim()
+        rowCashPayer.visibility = if (isCashCustomerSelected || cashVal > 0.005 || typedName.isNotEmpty()) View.VISIBLE else View.GONE
+        etSplitCredit.setText(String.format(Locale.getDefault(), "Cr: %.2f", creditBal))
     }
 
     private fun generateBillReceiptBitmap(): Bitmap {
@@ -940,17 +1255,17 @@ class SalesActivity : AppCompatActivity() {
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
         y += 28f
-        val custDisplay = selectedCustomerName.ifEmpty { "Cash Customer" }.take(22)
+        val custDisplay = if (isCashCustomerSelected) "Cash" else selectedCustomerName.ifEmpty { "Cash" }.take(22)
         canvas.drawText("Name : $custDisplay", pad, y, pBodyBold)
         canvas.drawText("Date : $selectedDateStr", width - pad, y, pBodyRightBold)
         canvas.drawLine(pad + 60f, y + 5f, 345f, y + 5f, pSolid)
         canvas.drawLine(width - 145f, y + 5f, width - pad, y + 5f, pSolid)
 
         val cashPaid = etSplitCash.text.toString().toDoubleOrNull() ?: 0.0
-        val payerName = if (cashPaid > 0.0) etCashPayerName.text.toString().trim() else ""
+        val payerName = etCashPayerName.text.toString().trim()
         if (payerName.isNotEmpty()) {
             y += 24f
-            canvas.drawText("Cash By : $payerName", pad, y, pBodyReg)
+            canvas.drawText("Person : $payerName", pad, y, pBodyReg)
         }
 
         y += 16f
@@ -1198,7 +1513,7 @@ class SalesActivity : AppCompatActivity() {
                 val availBags = (doc.getLong("availableBags") ?: 0L).toInt()
                 val availKgs = doc.getDouble("availableKgs") ?: 0.0
 
-                if (iName.isNotEmpty() && (availKgs > 0.001 || availBags > 0)) {
+                if (iName.isNotEmpty()) {
                     val obj = JSONObject()
                     obj.put("docId", doc.id)
                     obj.put("batchId", doc.getString("batchId") ?: doc.id.take(6))
@@ -1221,47 +1536,75 @@ class SalesActivity : AppCompatActivity() {
         batchDisplayList.clear()
 
         val isCoconut = itemName.equals("Coconut", ignoreCase = true)
+        val allowZeroStockLots = isEditMode || editingGridRowIndex >= 0
 
         for (i in 0 until allStockBatchesJson.length()) {
             val obj = allStockBatchesJson.getJSONObject(i)
             val bItem = obj.optString("itemName", "")
             if (!bItem.equals(itemName, ignoreCase = true)) continue
 
-            val sup = obj.optString("supplierName", "Unknown")
+            val docId = obj.optString("docId", "")
             val bId = obj.optString("batchId", "")
+            val sup = obj.optString("supplierName", "Unknown")
             val bags = obj.optInt("availableBags", 0)
             val kgs = obj.optDouble("availableKgs", 0.0)
 
+            val isCurrentEditLot = (pendingEditBatchDocId.isNotEmpty() && docId == pendingEditBatchDocId) ||
+                (pendingEditBatchId.isNotEmpty() && bId.equals(pendingEditBatchId, ignoreCase = true))
+
+            if (!allowZeroStockLots && !isCurrentEditLot && kgs <= 0.001 && bags <= 0) {
+                continue
+            }
+
             filteredBatchesJson.put(obj)
             val label = if (isCoconut) {
-                String.format(Locale.getDefault(), "%s [%s] — %.2f Kgs", sup, bId, kgs)
+                String.format(Locale.getDefault(), "%s | %s — %.2f Kg", bId, sup, kgs)
             } else {
-                String.format(Locale.getDefault(), "%s [%s] — %d Bags | %.2f Kgs", sup, bId, bags, kgs)
+                String.format(Locale.getDefault(), "%s | %s — %d Bg | %.2f Kg", bId, sup, bags, kgs)
             }
             batchDisplayList.add(label)
         }
 
         if (batchDisplayList.isEmpty()) {
-            batchDisplayList.add("No $itemName stock available")
+            batchDisplayList.add("No $itemName stock lot available")
         }
 
         batchSpinnerAdapter.notifyDataSetChanged()
+        isSyncingSpinnerFromLotBox = true
         spSalesStockBatch.setSelection(0)
+        isSyncingSpinnerFromLotBox = false
+
+        if (pendingEditBatchDocId.isNotEmpty() || pendingEditBatchId.isNotEmpty()) {
+            selectBatchInSpinner(pendingEditBatchDocId, pendingEditBatchId)
+        } else if (filteredBatchesJson.length() > 0 && etStockLotId.text.toString().trim().isEmpty()) {
+            isSyncingLotBoxFromSpinner = true
+            etStockLotId.setText(filteredBatchesJson.getJSONObject(0).optString("batchId", ""))
+            isSyncingLotBoxFromSpinner = false
+        }
         updateSelectedBatchAvailabilityBanner()
     }
 
     private fun updateSelectedBatchAvailabilityBanner() {
         val itemName = binding.spSalesItem.selectedItem?.toString() ?: "Coconut"
         val isCoconut = itemName.equals("Coconut", ignoreCase = true)
+        val typedLot = etStockLotId.text.toString().trim()
         val pos = spSalesStockBatch.selectedItemPosition
 
-        if (filteredBatchesJson.length() == 0 || pos < 0 || pos >= filteredBatchesJson.length()) {
-            tvSelectedBatchAvail.text = "Available Stock: 0.00 Kgs (Purchase entry required)"
-            tvSelectedBatchAvail.setTextColor(Color.RED)
+        val obj: JSONObject? = findBatchByLotId(typedLot, itemName)
+            ?: if (filteredBatchesJson.length() > 0 && pos in 0 until filteredBatchesJson.length()) {
+                filteredBatchesJson.getJSONObject(pos)
+            } else null
+
+        if (obj == null) {
+            tvSelectedBatchAvail.text = if (typedLot.isNotEmpty()) {
+                "Lot ID: $typedLot (Direct TextBox ID)"
+            } else {
+                "Lot ID: None | Avail: 0.00 Kgs"
+            }
+            tvSelectedBatchAvail.setTextColor(if (typedLot.isNotEmpty()) Color.parseColor("#1565C0") else Color.RED)
             return
         }
 
-        val obj = filteredBatchesJson.getJSONObject(pos)
         val stockDocId = obj.optString("docId", "")
         val sup = obj.optString("supplierName", "")
         val bId = obj.optString("batchId", "")
@@ -1272,8 +1615,9 @@ class SalesActivity : AppCompatActivity() {
         var usedBags = 0
         var usedKgs = 0.0
         for (k in 0 until billItemsArray.length()) {
+            if (k == editingGridRowIndex) continue
             val row = billItemsArray.getJSONObject(k)
-            if (row.optString("stockDocId", "") == stockDocId) {
+            if (row.optString("stockDocId", "") == stockDocId || row.optString("batchId", "").equals(bId, ignoreCase = true)) {
                 usedBags += row.optInt("bags", 0)
                 usedKgs += row.optDouble("netKgs", 0.0)
             }
@@ -1285,9 +1629,9 @@ class SalesActivity : AppCompatActivity() {
         tvSelectedBatchAvail.setTextColor(Color.parseColor("#1B5E20"))
         val rateHint = if (purRate > 0.0) String.format(Locale.getDefault(), " | Pur.Rate: %.2f", purRate) else ""
         tvSelectedBatchAvail.text = if (isCoconut) {
-            String.format(Locale.getDefault(), "Supplier: %s (%s) | Avail: %.2f Kgs%s", sup, bId, remKgs, rateHint)
+            String.format(Locale.getDefault(), "Lot ID: %s | %s | Avail: %.2f Kgs%s", bId, sup, remKgs, rateHint)
         } else {
-            String.format(Locale.getDefault(), "Supplier: %s (%s) | Avail: %d Bags / %.2f Kgs%s", sup, bId, remBags, remKgs, rateHint)
+            String.format(Locale.getDefault(), "Lot ID: %s | %s | Avail: %d Bags / %.2f Kgs%s", bId, sup, remBags, remKgs, rateHint)
         }
     }
 
@@ -1298,15 +1642,15 @@ class SalesActivity : AppCompatActivity() {
         filterBatchesForSelectedItem(itemName)
 
         if (isCoconut) {
-            rowBags.visibility = View.GONE
-            rowBagRate.visibility = View.GONE
+            binding.trSalesBags.visibility = View.GONE
+            binding.trSalesBagRate.visibility = View.GONE
             rowWeighCoolie.visibility = View.GONE
             binding.etSalesBags.setText("")
             binding.etSalesBagCharge.setText("")
             etSalesWeighCoolie.setText("")
         } else {
-            rowBags.visibility = View.VISIBLE
-            rowBagRate.visibility = View.VISIBLE
+            binding.trSalesBags.visibility = View.VISIBLE
+            binding.trSalesBagRate.visibility = View.VISIBLE
             rowWeighCoolie.visibility = View.VISIBLE
             if (isOnion) {
                 val bags = binding.etSalesBags.text.toString().toIntOrNull() ?: 0
@@ -1320,23 +1664,24 @@ class SalesActivity : AppCompatActivity() {
     }
 
     private fun updateLineAmountPreview() {
-        val itemName = binding.spSalesItem.selectedItem?.toString() ?: "Coconut"
-        val isCoconut = itemName.equals("Coconut", ignoreCase = true)
+        val rawAmt = computeCurrentRawAmount()
+        binding.tvLineAmountPreview.text = String.format(Locale.getDefault(), "Rs. %.2f", rawAmt)
 
-        val kgs = binding.etSalesKgs.text.toString().toDoubleOrNull() ?: 0.0
-        val rate = binding.etSalesRate.text.toString().toDoubleOrNull() ?: 0.0
-        val bagChg = if (isCoconut) 0.0 else (binding.etSalesBagCharge.text.toString().toDoubleOrNull() ?: 0.0)
-        val weighCoolie = if (isCoconut) 0.0 else (etSalesWeighCoolie.text.toString().toDoubleOrNull() ?: 0.0)
+        if (!isManualRoundoffEdited) {
+            val autoRnd = computeAutoRoundoff(rawAmt)
+            isUpdatingRoundoffAuto = true
+            etLineRoundoff.setText(String.format(Locale.getDefault(), "%.2f", autoRnd))
+            isUpdatingRoundoffAuto = false
+        }
 
-        val lineTot = (kgs * rate) + bagChg + weighCoolie
-        binding.tvLineAmountPreview.text = String.format(Locale.getDefault(), "Rs. %.2f", lineTot)
-        recalculateSplitCredit()
+        updateFinalTotalFromAmountAndRoundoff()
     }
 
     private fun switchToNewMode() {
         isEditMode = false
         editingSaleDocId = ""
         oldSaleCreditBalance = 0.0
+        clearGridRowEditState()
         while (oldSaleItemsJson.length() > 0) oldSaleItemsJson.remove(0)
         binding.layoutEditSalesPanel.visibility = View.GONE
         binding.btnImportSalesCsv.visibility = View.VISIBLE
@@ -1352,6 +1697,7 @@ class SalesActivity : AppCompatActivity() {
         isEditMode = true
         editingSaleDocId = ""
         oldSaleCreditBalance = 0.0
+        clearGridRowEditState()
         while (oldSaleItemsJson.length() > 0) oldSaleItemsJson.remove(0)
         binding.layoutEditSalesPanel.visibility = View.VISIBLE
         binding.btnImportSalesCsv.visibility = View.GONE
@@ -1482,6 +1828,8 @@ class SalesActivity : AppCompatActivity() {
 
         db.collection("sales").document(docId).delete()
             .addOnSuccessListener {
+                db.collection("receipts").document("AUTO_SAL_$docId").delete()
+
                 if (rawItems != null) {
                     for (entry in rawItems) {
                         val m = entry as? Map<*, *> ?: continue
@@ -1520,6 +1868,8 @@ class SalesActivity : AppCompatActivity() {
     private fun populateFormFromSaleDoc(docId: String, data: Map<String, Any>) {
         editingSaleDocId = docId
         oldSaleCustomerId = data["customerId"]?.toString() ?: ""
+        clearGridRowEditState()
+
         val oldPayMode = data["payMode"]?.toString() ?: "Credit"
         val oldGrandTotal = (data["grandTotal"] as? Number)?.toDouble() ?: 0.0
         val oldPaidAmount = (data["paidAmount"] as? Number)?.toDouble() ?: 0.0
@@ -1530,7 +1880,7 @@ class SalesActivity : AppCompatActivity() {
         val savedGpay = (data["gpay"] as? Number)?.toDouble()
             ?: (data["gpayAmount"] as? Number)?.toDouble()
             ?: (if (oldPayMode.contains("GPay", ignoreCase = true) || oldPayMode.contains("UPI", ignoreCase = true)) oldPaidAmount else 0.0)
-        val savedPayerName = data["cashPersonName"]?.toString() ?: ""
+        val savedPayerName = data["cashPersonName"]?.toString() ?: data["personName"]?.toString() ?: ""
 
         oldSaleCreditBalance = (data["credit"] as? Number)?.toDouble()
             ?: (data["balanceAmount"] as? Number)?.toDouble()
@@ -1543,6 +1893,7 @@ class SalesActivity : AppCompatActivity() {
         selectedDateStr = bDate
         selectedCustomerId = oldSaleCustomerId
         selectedCustomerName = cName
+        isCashCustomerSelected = cName.equals("Cash", ignoreCase = true) || cName.startsWith("Cash ", ignoreCase = true)
 
         val foundCust = customerList.find { c -> c.id == oldSaleCustomerId || c.name.equals(cName, ignoreCase = true) }
         selectedCustomerBalance = foundCust?.balance ?: 0.0
@@ -1553,12 +1904,13 @@ class SalesActivity : AppCompatActivity() {
 
         binding.etSalesDate.setText(bDate)
         binding.etSalesBillNo.setText(bNo)
-        binding.etSalesCustomer.setText(cName)
+        binding.etSalesCustomer.setText(if (isCashCustomerSelected) "Cash" else cName)
         binding.tvSalesCustBalance.text = String.format(Locale.getDefault(), "Previous Balance: Rs. %.2f", selectedCustomerBalance)
 
         etSplitCash.setText(if (savedCash > 0.0) String.format(Locale.getDefault(), "%.2f", savedCash) else "")
         etSplitGpay.setText(if (savedGpay > 0.0) String.format(Locale.getDefault(), "%.2f", savedGpay) else "")
         etCashPayerName.setText(savedPayerName)
+        rowCashPayer.visibility = if (isCashCustomerSelected || savedCash > 0.0 || savedPayerName.isNotEmpty()) View.VISIBLE else View.GONE
 
         while (billItemsArray.length() > 0) billItemsArray.remove(0)
         while (oldSaleItemsJson.length() > 0) oldSaleItemsJson.remove(0)
@@ -1577,6 +1929,8 @@ class SalesActivity : AppCompatActivity() {
                 val amt = (m["amount"] as? Number)?.toDouble() ?: (kgs * rt)
                 val bChg = (m["bagCharge"] as? Number)?.toDouble() ?: 0.0
                 val wCoolie = (m["weighCoolie"] as? Number)?.toDouble() ?: 0.0
+                val rawRow = amt + bChg + wCoolie
+                val rndOff = (m["roundoff"] as? Number)?.toDouble() ?: computeAutoRoundoff(rawRow)
 
                 val obj = JSONObject()
                 obj.put("itemName", iName)
@@ -1589,7 +1943,8 @@ class SalesActivity : AppCompatActivity() {
                 obj.put("amount", amt)
                 obj.put("bagCharge", bChg)
                 obj.put("weighCoolie", wCoolie)
-                obj.put("rowTotal", amt + bChg + wCoolie)
+                obj.put("roundoff", rndOff)
+                obj.put("rowTotal", rawRow + rndOff)
                 billItemsArray.put(obj)
 
                 val oldCopy = JSONObject(obj.toString())
@@ -1602,6 +1957,7 @@ class SalesActivity : AppCompatActivity() {
             val bgs = (data["bags"] as? Number)?.toInt() ?: 0
             val kgs = (data["netKgs"] as? Number)?.toDouble() ?: 0.0
             val rt = if (kgs > 0.0) oldGrandTotal / kgs else 0.0
+            val rndOff = (data["roundoff"] as? Number)?.toDouble() ?: 0.0
 
             val obj = JSONObject()
             obj.put("itemName", iName)
@@ -1611,16 +1967,20 @@ class SalesActivity : AppCompatActivity() {
             obj.put("bags", bgs)
             obj.put("netKgs", kgs)
             obj.put("rate", rt)
-            obj.put("amount", oldGrandTotal)
+            obj.put("amount", oldGrandTotal - rndOff)
             obj.put("bagCharge", 0.0)
             obj.put("weighCoolie", 0.0)
+            obj.put("roundoff", rndOff)
             obj.put("rowTotal", oldGrandTotal)
             billItemsArray.put(obj)
             oldSaleItemsJson.put(JSONObject(obj.toString()))
         }
 
         refreshBillItemsGrid()
-        Toast.makeText(this, "Loaded $bNo for editing", Toast.LENGTH_SHORT).show()
+        if (billItemsArray.length() > 0) {
+            loadGridRowIntoForm(0)
+        }
+        Toast.makeText(this, "Loaded $bNo — Stock Lot ID synced with TextBox & Dropdown", Toast.LENGTH_SHORT).show()
     }
 
     private fun adjustCustomerBalance(custId: String, delta: Double) {
@@ -1641,6 +2001,8 @@ class SalesActivity : AppCompatActivity() {
         bagsToDeduct: Int,
         kgsToDeduct: Double
     ) {
+        if (bagsToDeduct <= 0 && kgsToDeduct <= 0.0) return
+
         if (stockDocId.isNotEmpty()) {
             val batchRef = db.collection("stock_batches").document(stockDocId)
             db.runTransaction { tr ->
@@ -1660,6 +2022,42 @@ class SalesActivity : AppCompatActivity() {
                 }
             }.addOnCompleteListener {
                 loadAvailableStockBatches()
+            }
+            return
+        }
+
+        if (batchId.isNotEmpty()) {
+            db.collection("stock_batches").get().addOnSuccessListener { snap ->
+                val targetDoc = snap.documents.firstOrNull { d ->
+                    val bCode = d.getString("batchId") ?: ""
+                    val sameItem = itemName.isEmpty() || (d.getString("itemName") ?: "").equals(itemName, ignoreCase = true)
+                    sameItem && (bCode.equals(batchId, ignoreCase = true) || d.id.equals(batchId, ignoreCase = true))
+                } ?: snap.documents.firstOrNull { d ->
+                    val bCode = d.getString("batchId") ?: ""
+                    bCode.equals(batchId, ignoreCase = true) || d.id.equals(batchId, ignoreCase = true)
+                }
+
+                if (targetDoc != null) {
+                    val batchRef = db.collection("stock_batches").document(targetDoc.id)
+                    db.runTransaction { tr ->
+                        val sSnap = tr.get(batchRef)
+                        if (sSnap.exists()) {
+                            val availBags = (sSnap.getLong("availableBags") ?: 0L).toInt()
+                            val availKgs = sSnap.getDouble("availableKgs") ?: 0.0
+                            tr.update(
+                                batchRef,
+                                hashMapOf<String, Any>(
+                                    "availableBags" to (availBags - bagsToDeduct).coerceAtLeast(0),
+                                    "availableKgs" to (availKgs - kgsToDeduct).coerceAtLeast(0.0)
+                                )
+                            )
+                        }
+                    }.addOnCompleteListener {
+                        loadAvailableStockBatches()
+                    }
+                } else {
+                    deductStockFifo(itemName, bagsToDeduct, kgsToDeduct)
+                }
             }
             return
         }
@@ -1700,7 +2098,8 @@ class SalesActivity : AppCompatActivity() {
         db.collection("stock_batches").get().addOnSuccessListener { snap ->
             val byBatch = if (batchId.isNotEmpty()) {
                 snap.documents.firstOrNull { d ->
-                    (d.getString("batchId") ?: "").equals(batchId, ignoreCase = true)
+                    (d.getString("batchId") ?: "").equals(batchId, ignoreCase = true) ||
+                        d.id.equals(batchId, ignoreCase = true)
                 }
             } else null
 
@@ -1823,7 +2222,7 @@ class SalesActivity : AppCompatActivity() {
 
                         val dateStr = cols.getOrElse(0) { selectedDateStr }.trim().ifEmpty { selectedDateStr }
                         val billNo = cols.getOrElse(1) { "SAL-IMP-$i" }.trim()
-                        val custName = cols.getOrElse(2) { "" }.trim()
+                        val rawCustCol = cols.getOrElse(2) { "" }.trim()
                         val payMode = cols.getOrElse(3) { "Credit" }.trim().ifEmpty { "Credit" }
                         val itemName = cols.getOrElse(4) { "Coconut" }.trim()
 
@@ -1853,9 +2252,15 @@ class SalesActivity : AppCompatActivity() {
                             grandTotal = cleanNum(cols.getOrElse(10) { "0" }).let { if (it > 0.0) it else amount + bagCharge }
                         }
 
-                        if (custName.isEmpty() || (grandTotal <= 0.0 && netKgs <= 0.0 && bags <= 0)) continue
+                        if (rawCustCol.isEmpty() || (grandTotal <= 0.0 && netKgs <= 0.0 && bags <= 0)) continue
 
-                        val custKey = custName.lowercase(Locale.getDefault())
+                        val isCashRow = rawCustCol.equals("Cash", ignoreCase = true) || rawCustCol.startsWith("Cash ", ignoreCase = true)
+                        val dbCustName = if (isCashRow) "Cash" else rawCustCol
+                        val dbPersonName = if (isCashRow && !rawCustCol.equals("Cash", ignoreCase = true)) {
+                            rawCustCol.removePrefix("Cash ").removePrefix("Cash").trim()
+                        } else ""
+
+                        val custKey = dbCustName.lowercase(Locale.getDefault())
                         val custId = custIdMap[custKey] ?: ""
 
                         val itemEntry = hashMapOf<String, Any>(
@@ -1874,7 +2279,7 @@ class SalesActivity : AppCompatActivity() {
                         val cashAmt = if (!isCredit && !isGpay) grandTotal else 0.0
                         val gpayAmt = if (isGpay) grandTotal else 0.0
                         val creditAmt = if (isCredit) grandTotal else 0.0
-                        val finalMode = if (isCredit) "Credit" else "Cash"
+                        val finalMode = resolvePayModeLabel(cashAmt, gpayAmt, creditAmt)
 
                         val docId = db.collection("sales").document().id
                         val saleData = hashMapOf<String, Any>(
@@ -1882,12 +2287,14 @@ class SalesActivity : AppCompatActivity() {
                             "date" to dateStr,
                             "billNo" to billNo,
                             "customerId" to custId,
-                            "customerName" to custName,
+                            "customerName" to dbCustName,
+                            "cashPersonName" to dbPersonName,
+                            "personName" to dbPersonName,
                             "payMode" to finalMode,
+                            "paymentMode" to finalMode,
                             "cash" to cashAmt,
                             "gpay" to gpayAmt,
                             "credit" to creditAmt,
-                            "cashPersonName" to "",
                             "cashAmount" to cashAmt,
                             "gpayAmount" to gpayAmt,
                             "items" to arrayListOf(itemEntry),
@@ -1906,6 +2313,37 @@ class SalesActivity : AppCompatActivity() {
 
                         batch.set(db.collection("sales").document(docId), saleData)
                         importedCount++
+
+                        val totalRec = cashAmt + gpayAmt
+                        if (totalRec > 0.005) {
+                            val recMode = resolveReceiptModeLabel(cashAmt, gpayAmt)
+                            val autoRecId = "AUTO_SAL_$docId"
+                            val recData = hashMapOf<String, Any>(
+                                "id" to autoRecId,
+                                "receiptNo" to "REC-$billNo",
+                                "date" to dateStr,
+                                "customerId" to custId,
+                                "customerName" to dbCustName,
+                                "cashPersonName" to dbPersonName,
+                                "personName" to dbPersonName,
+                                "payMode" to recMode,
+                                "paymentMode" to recMode,
+                                "mode" to recMode,
+                                "cash" to cashAmt,
+                                "gpay" to gpayAmt,
+                                "cashAmount" to cashAmt,
+                                "gpayAmount" to gpayAmt,
+                                "amount" to totalRec,
+                                "discount" to 0.0,
+                                "less" to 0.0,
+                                "billNo" to billNo,
+                                "saleDocId" to docId,
+                                "source" to "AUTO_SALES",
+                                "remarks" to "Auto Receipt for $billNo ($recMode)",
+                                "timestamp" to (System.currentTimeMillis() + i)
+                            )
+                            batch.set(db.collection("receipts").document(autoRecId), recData)
+                        }
 
                         if (isCredit && custId.isNotEmpty()) {
                             addedCreditPerCust[custId] = (addedCreditPerCust[custId] ?: 0.0) + grandTotal
@@ -2144,22 +2582,70 @@ class SalesActivity : AppCompatActivity() {
 
         listView.setOnItemClickListener { _, _, pos, _ ->
             val chosen = filtered[pos]
-            selectedCustomerId = chosen.id
-            selectedCustomerName = chosen.name
-            selectedCustomerPhone = chosen.phone
-            selectedCustomerBalance = chosen.balance
-            binding.etSalesCustomer.setText(chosen.name)
-            val phInfo = if (chosen.phone.isNotEmpty()) "  |  Ph: ${chosen.phone}" else ""
-            binding.tvSalesCustBalance.text = String.format(
-                Locale.getDefault(),
-                "Previous Balance: Rs. %.2f%s",
-                chosen.balance,
-                phInfo
-            )
             dialog.dismiss()
+
+            val isCashCustomer = chosen.name.equals("Cash", ignoreCase = true) ||
+                chosen.name.startsWith("Cash ", ignoreCase = true) ||
+                chosen.name.contains("Cash Customer", ignoreCase = true)
+
+            if (isCashCustomer) {
+                promptCashPayerNameDialog(chosen)
+            } else {
+                isCashCustomerSelected = false
+                applySelectedCustomer(chosen, chosen.name, showCashPayerRow = false)
+            }
         }
 
         dialog.show()
+    }
+
+    private fun promptCashPayerNameDialog(chosen: CustomerItem) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(36, 20, 36, 10)
+
+        val nameInput = EditText(this)
+        nameInput.hint = "Enter cash person name..."
+        nameInput.setSingleLine(true)
+        nameInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        if (etCashPayerName.text.toString().trim().isNotEmpty()) {
+            nameInput.setText(etCashPayerName.text.toString().trim())
+        }
+        box.addView(nameInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Cash Person Name")
+            .setMessage("Customer Name will be saved as 'Cash'. Enter person name:")
+            .setView(box)
+            .setPositiveButton("OK") { _, _ ->
+                val enteredName = nameInput.text.toString().trim()
+                etCashPayerName.setText(enteredName)
+                isCashCustomerSelected = true
+                applySelectedCustomer(chosen, "Cash", showCashPayerRow = true)
+            }
+            .setNegativeButton("Skip") { _, _ ->
+                etCashPayerName.setText("")
+                isCashCustomerSelected = true
+                applySelectedCustomer(chosen, "Cash", showCashPayerRow = true)
+            }
+            .show()
+    }
+
+    private fun applySelectedCustomer(chosen: CustomerItem, displayName: String, showCashPayerRow: Boolean) {
+        selectedCustomerId = chosen.id
+        selectedCustomerName = displayName
+        selectedCustomerPhone = chosen.phone
+        selectedCustomerBalance = chosen.balance
+        binding.etSalesCustomer.setText(displayName)
+        rowCashPayer.visibility = if (showCashPayerRow) View.VISIBLE else View.GONE
+
+        val phInfo = if (chosen.phone.isNotEmpty()) "  |  Ph: ${chosen.phone}" else ""
+        binding.tvSalesCustBalance.text = String.format(
+            Locale.getDefault(),
+            "Previous Balance: Rs. %.2f%s",
+            chosen.balance,
+            phInfo
+        )
     }
 
     private fun makeCell(text: String, alignRight: Boolean = false, bold: Boolean = false): TextView {
@@ -2185,11 +2671,11 @@ class SalesActivity : AppCompatActivity() {
             val emptyRow = TableRow(this)
             emptyRow.setBackgroundColor(Color.WHITE)
             val tv = TextView(this)
-            tv.text = "No items added to bill yet."
+            tv.text = "No items added to bill yet. Tap + ADD ITEM TO BILL above."
             tv.setTextColor(Color.GRAY)
             tv.setPadding(16, 16, 16, 16)
             val lp = TableRow.LayoutParams()
-            lp.span = 7
+            lp.span = 8
             tv.layoutParams = lp
             emptyRow.addView(tv)
             binding.tlSalesItemsGrid.addView(emptyRow)
@@ -2201,41 +2687,75 @@ class SalesActivity : AppCompatActivity() {
         for (i in 0 until billItemsArray.length()) {
             val obj = billItemsArray.getJSONObject(i)
             val iName = obj.getString("itemName")
+            val bId = obj.optString("batchId", "")
             val supName = obj.optString("supplierName", "")
             val bgs = obj.getInt("bags")
             val kgs = obj.getDouble("netKgs")
             val rt = obj.getDouble("rate")
             val bChg = obj.getDouble("bagCharge")
             val wCoolie = obj.optDouble("weighCoolie", 0.0)
+            val rndOff = obj.optDouble("roundoff", 0.0)
             val rowTot = obj.getDouble("rowTotal")
             grandTotalBill += rowTot
 
             val tr = TableRow(this)
-            tr.setBackgroundColor(if (i % 2 == 0) Color.WHITE else Color.parseColor("#F1F8E9"))
+            tr.setBackgroundColor(
+                when {
+                    i == editingGridRowIndex -> Color.parseColor("#BBDEFB")
+                    i % 2 == 0 -> Color.WHITE
+                    else -> Color.parseColor("#F1F8E9")
+                }
+            )
 
-            val itemWithSup = if (supName.isNotEmpty()) "$iName ($supName)" else iName
+            val lotLabel = if (bId.isNotEmpty() && supName.isNotEmpty()) "$iName [$bId - $supName]"
+            else if (bId.isNotEmpty()) "$iName [$bId]"
+            else if (supName.isNotEmpty()) "$iName ($supName)"
+            else iName
+
             val bagDisplay = if (iName.equals("Coconut", ignoreCase = true) || bgs <= 0) "-" else "$bgs"
-            val extraCharges = bChg + wCoolie
+            val extraCharges = bChg + wCoolie + rndOff
             val extraDisplay = if (wCoolie > 0.0) {
                 String.format(Locale.getDefault(), "%.0f+%.0f", bChg, wCoolie)
             } else {
                 String.format(Locale.getDefault(), "%.2f", extraCharges)
             }
 
-            tr.addView(makeCell(itemWithSup, bold = true))
+            tr.addView(makeCell(lotLabel, bold = true))
             tr.addView(makeCell(bagDisplay, alignRight = true))
             tr.addView(makeCell(String.format(Locale.getDefault(), "%.2f", kgs), alignRight = true))
             tr.addView(makeCell(String.format(Locale.getDefault(), "%.2f", rt), alignRight = true))
             tr.addView(makeCell(extraDisplay, alignRight = true))
             tr.addView(makeCell(String.format(Locale.getDefault(), "%.2f", rowTot), alignRight = true, bold = true))
 
+            val editRowBtn = TextView(this)
+            editRowBtn.text = "EDIT"
+            editRowBtn.setTextColor(Color.WHITE)
+            editRowBtn.setBackgroundColor(Color.parseColor("#1565C0"))
+            editRowBtn.setTypeface(null, Typeface.BOLD)
+            editRowBtn.textSize = 11f
+            editRowBtn.gravity = Gravity.CENTER
+            editRowBtn.setPadding(16, 10, 16, 10)
+            val editRowLp = TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.WRAP_CONTENT)
+            editRowLp.setMargins(4, 4, 4, 4)
+            editRowBtn.layoutParams = editRowLp
+            editRowBtn.setOnClickListener {
+                loadGridRowIntoForm(i)
+            }
+            tr.addView(editRowBtn)
+
             val delBtn = TextView(this)
-            delBtn.text = "X"
-            delBtn.setTextColor(Color.RED)
+            delBtn.text = "DEL"
+            delBtn.setTextColor(Color.WHITE)
+            delBtn.setBackgroundColor(Color.parseColor("#C62828"))
             delBtn.setTypeface(null, Typeface.BOLD)
+            delBtn.textSize = 11f
             delBtn.gravity = Gravity.CENTER
-            delBtn.setPadding(16, 14, 16, 14)
+            delBtn.setPadding(16, 10, 16, 10)
+            val delRowLp = TableRow.LayoutParams(TableRow.LayoutParams.WRAP_CONTENT, TableRow.LayoutParams.WRAP_CONTENT)
+            delRowLp.setMargins(4, 4, 4, 4)
+            delBtn.layoutParams = delRowLp
             delBtn.setOnClickListener {
+                if (editingGridRowIndex == i) clearGridRowEditState()
                 billItemsArray.remove(i)
                 refreshBillItemsGrid()
                 updateSelectedBatchAvailabilityBanner()
@@ -2297,8 +2817,14 @@ class SalesActivity : AppCompatActivity() {
     private fun resetForm() {
         selectedCustomerId = ""
         selectedCustomerName = ""
+        isCashCustomerSelected = false
         selectedCustomerPhone = ""
         selectedCustomerBalance = 0.0
+        clearGridRowEditState()
+        isManualRoundoffEdited = false
+        isSyncingLotBoxFromSpinner = true
+        etStockLotId.setText("")
+        isSyncingLotBoxFromSpinner = false
         etSplitCash.setText("")
         etSplitGpay.setText("")
         etSplitCredit.setText("Cr: 0.00")
@@ -2314,6 +2840,11 @@ class SalesActivity : AppCompatActivity() {
         binding.etSalesRate.setText("")
         binding.etSalesBagCharge.setText("")
         etSalesWeighCoolie.setText("")
+        binding.tvLineAmountPreview.text = "Rs. 0.00"
+        isUpdatingRoundoffAuto = true
+        etLineRoundoff.setText("0.00")
+        isUpdatingRoundoffAuto = false
+        tvLineFinalTotal.text = "Rs. 0.00"
         binding.btnSaveSalesBill.isEnabled = true
         if (!isEditMode) fetchNextBillNo() else binding.etSalesBillNo.setText("")
         loadCustomers()
