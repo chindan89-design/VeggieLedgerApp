@@ -1,13 +1,17 @@
 package com.shop.veggieledger
 
+import android.app.DatePickerDialog
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -15,6 +19,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -23,41 +30,103 @@ class ReportsHubActivity : AppCompatActivity() {
     private val db = FirebaseFirestore.getInstance()
 
     private lateinit var tvReportTitle: TextView
+    private lateinit var etFromDate: EditText
+    private lateinit var etToDate: EditText
     private lateinit var tvPartyLabel: TextView
     private lateinit var spParty: Spinner
-    private lateinit var tvStatementBody: TextView
+
+    // Summary Views
+    private lateinit var tvSummaryOpening: TextView
+    private lateinit var tvSummarySales: TextView
+    private lateinit var tvSummaryReceived: TextView
+    private lateinit var tvSummaryClosing: TextView
+
+    // GridView Table Container
+    private lateinit var llGridRowsContainer: LinearLayout
 
     private var activeReportType: String = "CUSTOMER_STATEMENT"
     private val partyNames = ArrayList<String>()
     private val partyOpeningBal = HashMap<String, Double>()
 
+    private var fromDateMs: Long = 0L
+    private var toDateMs: Long = Long.MAX_VALUE
+    private val dateSdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+
+    data class LedgerGridRow(
+        val dateStr: String,
+        val dateMs: Long,
+        val salesNoStr: String,
+        val salesNoInt: Int,
+        val customerName: String,
+        val qty: Double,
+        val rate: Double,
+        val amount: Double,
+        val cash: Double,
+        val gpay: Double,
+        val credit: Double,
+        val isReceiptOnly: Boolean = false
+    )
+
+    private val navyDark = Color.parseColor("#0F172A")
+    private val headerBlue = Color.parseColor("#1E40AF")
+    private val pageBg = Color.parseColor("#F1F5F9")
+    private val cardWhite = Color.parseColor("#FFFFFF")
+    private val borderGray = Color.parseColor("#CBD5E1")
+    private val rowAltBg = Color.parseColor("#F8FAFC")
+    private val totalRowBg = Color.parseColor("#DBEAFE")
+    private val textDark = Color.parseColor("#0F172A")
+    private val textMuted = Color.parseColor("#475569")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportActionBar?.hide()
 
         val rawType = (intent.getStringExtra("REPORT_TYPE") ?: "").trim().uppercase(Locale.getDefault())
         val rawTitle = (intent.getStringExtra("REPORT_TITLE") ?: "").trim().uppercase(Locale.getDefault())
 
         activeReportType = when {
-            rawType == "CUSTOMER_STATEMENT" || rawTitle.contains("CUSTOMER STATEMENT") -> "CUSTOMER_STATEMENT"
-            rawType == "SUPPLIER_STATEMENT" || rawTitle.contains("SUPPLIER STATEMENT") -> "SUPPLIER_STATEMENT"
-            rawType.isNotEmpty() -> rawType
+            rawType == "SUPPLIER_STATEMENT" || rawTitle.contains("SUPPLIER") -> "SUPPLIER_STATEMENT"
             else -> "CUSTOMER_STATEMENT"
         }
 
-        val displayHeading = when (activeReportType) {
-            "CUSTOMER_STATEMENT" -> "CUSTOMER STATEMENT"
-            "SUPPLIER_STATEMENT" -> "SUPPLIER STATEMENT"
-            rawTitle.ifEmpty { activeReportType } -> rawTitle.ifEmpty { activeReportType }
-            else -> activeReportType
+        val displayHeading = if (activeReportType == "SUPPLIER_STATEMENT") {
+            "SUPPLIER LEDGER STATEMENT"
+        } else {
+            "CUSTOMER LEDGER STATEMENT"
         }
 
-        supportActionBar?.title = displayHeading
         buildUi(displayHeading)
+        initDefaultDates()
         loadReportData()
     }
 
-    private fun fmt(v: Double): String {
-        return if (abs(v) < 0.005) "0.00" else String.format(Locale.getDefault(), "%.2f", v)
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun fmtMoney(v: Double): String {
+        return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%.2f", v)
+    }
+
+    private fun fmtQty(v: Double): String {
+        return if (abs(v) < 0.005) "0" else {
+            if (abs(v - v.toLong()) < 0.001) v.toLong().toString()
+            else String.format(Locale.US, "%.2f", v)
+        }
+    }
+
+    private fun roundBg(
+        fillColor: Int,
+        radiusDp: Int = 12,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeDp: Int = 1
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fillColor)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != Color.TRANSPARENT) {
+                setStroke(dp(strokeDp), strokeColor)
+            }
+        }
     }
 
     private fun safeDouble(doc: DocumentSnapshot, vararg fields: String): Double {
@@ -66,7 +135,7 @@ class ReportsHubActivity : AppCompatActivity() {
             when (raw) {
                 is Number -> return raw.toDouble()
                 is String -> {
-                    val d = raw.trim().replace(",", "").toDoubleOrNull()
+                    val d = raw.trim().replace("₹", "").replace(",", "").toDoubleOrNull()
                     if (d != null) return d
                 }
             }
@@ -77,229 +146,660 @@ class ReportsHubActivity : AppCompatActivity() {
     private fun safeString(doc: DocumentSnapshot, vararg fields: String): String {
         for (f in fields) {
             val s = doc.get(f)?.toString()?.trim()
-            if (!s.isNullOrEmpty()) return s
+            if (!s.isNullOrEmpty() && !s.equals("null", ignoreCase = true)) return s
         }
         return ""
     }
 
+    private fun parseFlexibleDate(doc: DocumentSnapshot): Pair<String, Long> {
+        val rawDate = doc.get("date") ?: doc.get("salesDate") ?: doc.get("billDate")
+        if (rawDate is Number) {
+            val num = rawDate.toLong()
+            if (num in 30000..70000) {
+                // Excel serial date conversion
+                val ms = (num - 25569L) * 86400000L
+                val d = Date(ms)
+                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+            } else if (num > 1000000000L) {
+                val ms = if (num < 100000000000L) num * 1000L else num
+                val d = Date(ms)
+                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+            }
+        }
+
+        val str = safeString(doc, "date", "salesDate", "billDate")
+        if (str.isNotEmpty()) {
+            val numVal = str.toLongOrNull()
+            if (numVal != null && numVal in 30000..70000) {
+                val ms = (numVal - 25569L) * 86400000L
+                val d = Date(ms)
+                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+            }
+            val patterns = listOf("dd-MM-yyyy", "dd-MM-yy", "dd/MM/yyyy", "dd/MM/yy", "yyyy-MM-dd")
+            for (p in patterns) {
+                try {
+                    val parsed = SimpleDateFormat(p, Locale.getDefault()).parse(str)
+                    if (parsed != null) {
+                        return Pair(dateSdf.format(parsed), normalizeStartOfDay(parsed.time))
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return Pair(str, 0L)
+        }
+        return Pair("-", 0L)
+    }
+
+    private fun normalizeStartOfDay(ms: Long): Long {
+        val c = Calendar.getInstance().apply {
+            timeInMillis = ms
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return c.timeInMillis
+    }
+
+    private fun normalizeEndOfDay(ms: Long): Long {
+        val c = Calendar.getInstance().apply {
+            timeInMillis = ms
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        return c.timeInMillis
+    }
+
+    private fun extractSalesNumberInt(billNo: String): Int {
+        val digits = billNo.filter { it.isDigit() }
+        return digits.toIntOrNull() ?: Int.MAX_VALUE
+    }
+
+    private fun initDefaultDates() {
+        val calTo = Calendar.getInstance()
+        toDateMs = normalizeEndOfDay(calTo.timeInMillis)
+        etToDate.setText(dateSdf.format(calTo.time))
+
+        val calFrom = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1) // Current month 1st as default From Date
+        }
+        fromDateMs = normalizeStartOfDay(calFrom.timeInMillis)
+        etFromDate.setText(dateSdf.format(calFrom.time))
+    }
+
     private fun buildUi(displayHeading: String) {
-        val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Color.parseColor("#ECEFF1"))
-        scroll.setPadding(16, 16, 16, 24)
+        val mainScroll = ScrollView(this).apply {
+            setBackgroundColor(pageBg)
+            clipToPadding = false
+            setPadding(dp(10), dp(10), dp(10), dp(24))
+        }
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        scroll.addView(root)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        mainScroll.addView(root)
 
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundColor(Color.WHITE)
-        card.setPadding(18, 18, 18, 18)
-        root.addView(card)
-
+        // 1. TOP HEADER BANNER
+        val headerBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(navyDark, headerBlue)
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
         tvReportTitle = TextView(this).apply {
             text = displayHeading
-            textSize = 18f
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(
-                if (activeReportType == "SUPPLIER_STATEMENT") Color.parseColor("#B71C1C")
-                else Color.parseColor("#0D47A1")
-            )
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 12)
+            setTextColor(Color.WHITE)
         }
-        card.addView(tvReportTitle)
+        headerBanner.addView(tvReportTitle)
+        headerBanner.addView(TextView(this).apply {
+            text = "THIRUVENI COCONUTS • Ledger History (Sorted by Sales No)"
+            textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(2), 0, 0)
+        })
+        root.addView(headerBanner)
 
-        tvPartyLabel = TextView(this).apply {
-            text = if (activeReportType == "SUPPLIER_STATEMENT") "Select Supplier" else "Select Customer"
+        // 2. FILTER CARD (FROM DATE | TO DATE | CUSTOMER DROPDOWN)
+        val filterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 14, borderGray, 1)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+
+        val dateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+
+        etFromDate = EditText(this).apply {
+            isFocusable = false
+            isClickable = true
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1E293B"))
-            setPadding(0, 4, 0, 4)
+            setTextColor(textDark)
+            background = roundBg(rowAltBg, 9, borderGray, 1)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setOnClickListener {
+                val c = Calendar.getInstance().apply { timeInMillis = fromDateMs }
+                DatePickerDialog(this@ReportsHubActivity, { _, y, m, d ->
+                    c.set(y, m, d)
+                    fromDateMs = normalizeStartOfDay(c.timeInMillis)
+                    setText(dateSdf.format(c.time))
+                    triggerRefreshSelectedParty()
+                }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+            }
         }
-        card.addView(tvPartyLabel)
+
+        etToDate = EditText(this).apply {
+            isFocusable = false
+            isClickable = true
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textDark)
+            background = roundBg(rowAltBg, 9, borderGray, 1)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setOnClickListener {
+                val c = Calendar.getInstance().apply { timeInMillis = toDateMs }
+                DatePickerDialog(this@ReportsHubActivity, { _, y, m, d ->
+                    c.set(y, m, d)
+                    toDateMs = normalizeEndOfDay(c.timeInMillis)
+                    setText(dateSdf.format(c.time))
+                    triggerRefreshSelectedParty()
+                }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+            }
+        }
+
+        val leftDateCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(5)
+            }
+            addView(TextView(this@ReportsHubActivity).apply {
+                text = "From Date"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textMuted)
+                setPadding(2, 0, 0, dp(3))
+            })
+            addView(etFromDate)
+        }
+
+        val rightDateCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(5)
+            }
+            addView(TextView(this@ReportsHubActivity).apply {
+                text = "To Date"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(textMuted)
+                setPadding(2, 0, 0, dp(3))
+            })
+            addView(etToDate)
+        }
+
+        dateRow.addView(leftDateCol)
+        dateRow.addView(rightDateCol)
+        filterCard.addView(dateRow)
+
+        tvPartyLabel = TextView(this).apply {
+            text = if (activeReportType == "SUPPLIER_STATEMENT") "Supplier Name" else "Customer Name"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textMuted)
+            setPadding(2, 0, 0, dp(3))
+        }
+        filterCard.addView(tvPartyLabel)
+
+        val partyActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
 
         spParty = Spinner(this).apply {
-            setBackgroundResource(android.R.drawable.edit_text)
+            background = roundBg(rowAltBg, 9, borderGray, 1)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginEnd = dp(8)
+            }
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val selectedParty = partyNames.getOrNull(position) ?: ""
-                    if (selectedParty.isNotEmpty()) {
-                        renderPartyStatement(selectedParty)
-                    }
+                    val selected = partyNames.getOrNull(position) ?: return
+                    renderLedgerStatement(selected)
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
         }
-        card.addView(spParty)
+        partyActionRow.addView(spParty)
 
-        val btnReload = Button(this).apply {
-            text = "REFRESH STATEMENT"
-            setBackgroundColor(Color.parseColor("#1B5E20"))
-            setTextColor(Color.WHITE)
+        val btnShowAllDates = Button(this).apply {
+            text = "ALL DATES"
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            val lp = LinearLayout.LayoutParams(
+            setTextColor(Color.WHITE)
+            background = roundBg(Color.parseColor("#0F766E"), 9)
+            setPadding(dp(10), 0, dp(10), 0)
+            minHeight = dp(42)
+            setOnClickListener {
+                fromDateMs = 0L
+                toDateMs = Long.MAX_VALUE
+                etFromDate.setText("01-01-2020")
+                etToDate.setText(dateSdf.format(Date()))
+                triggerRefreshSelectedParty()
+            }
+        }
+        partyActionRow.addView(btnShowAllDates)
+
+        filterCard.addView(partyActionRow)
+        root.addView(filterCard)
+
+        // 3. SUMMARY STRIP (OPENING | TOTAL SALES | RECEIVED | CLOSING BALANCE)
+        val summaryStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundBg(cardWhite, 12, borderGray, 1)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, 10, 0, 10)
-            layoutParams = lp
-            setOnClickListener { loadReportData() }
+            ).apply {
+                bottomMargin = dp(10)
+            }
         }
-        card.addView(btnReload)
 
-        tvStatementBody = TextView(this).apply {
-            text = "Loading..."
+        tvSummaryOpening = makeSummaryBox(summaryStrip, "Opening", "0.00", textDark)
+        tvSummarySales = makeSummaryBox(summaryStrip, "Sales Amt", "0.00", headerBlue)
+        tvSummaryReceived = makeSummaryBox(summaryStrip, "Cash+GPay", "0.00", Color.parseColor("#15803D"))
+        tvSummaryClosing = makeSummaryBox(summaryStrip, "Closing Bal", "0.00", Color.parseColor("#B91C1C"))
+        root.addView(summaryStrip)
+
+        // 4. GRIDVIEW TABLE CARD
+        val gridCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 14, borderGray, 1)
+            setPadding(dp(8), dp(8), dp(8), dp(10))
+        }
+
+        val hScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+        }
+
+        val tableWrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        // Fixed Header Row: Date | Sales No | Name | Qty | Rate | Amount | Cash | GPay | Credit
+        tableWrapper.addView(buildGridHeaderRow())
+
+        llGridRowsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        tableWrapper.addView(llGridRowsContainer)
+
+        hScroll.addView(tableWrapper)
+        gridCard.addView(hScroll)
+        root.addView(gridCard)
+
+        setContentView(mainScroll)
+    }
+
+    private fun makeSummaryBox(parent: LinearLayout, label: String, initVal: String, valueColor: Int): TextView {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        box.addView(TextView(this).apply {
+            text = label
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textMuted)
+        })
+        val tvVal = TextView(this).apply {
+            text = initVal
             textSize = 13f
-            setTextColor(Color.BLACK)
-            setBackgroundColor(Color.parseColor("#F8FAFC"))
-            setPadding(14, 14, 14, 14)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(valueColor)
+            setPadding(0, dp(2), 0, 0)
         }
-        card.addView(tvStatementBody)
+        box.addView(tvVal)
+        parent.addView(box)
+        return tvVal
+    }
 
-        setContentView(scroll)
+    private fun makeGridCell(
+        txt: String,
+        widthDp: Int,
+        align: Int,
+        bold: Boolean = false,
+        txtColor: Int = textDark,
+        bgColor: Int = Color.TRANSPARENT
+    ): TextView {
+        return TextView(this).apply {
+            text = txt
+            textSize = 12f
+            gravity = align or Gravity.CENTER_VERTICAL
+            setTypeface(null, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(txtColor)
+            if (bgColor != Color.TRANSPARENT) {
+                setBackgroundColor(bgColor)
+            }
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    private fun addVerticalDivider(row: LinearLayout, colorInt: Int = borderGray) {
+        row.addView(View(this).apply {
+            setBackgroundColor(colorInt)
+            layoutParams = LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT)
+        })
+    }
+
+    private fun buildGridHeaderRow(): LinearLayout {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(navyDark)
+        }
+        val hdrColor = Color.WHITE
+        headerRow.addView(makeGridCell("Date", 88, Gravity.START, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Sales No", 72, Gravity.CENTER, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Name", 135, Gravity.START, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Qty", 68, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Rate", 72, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Amount", 88, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Cash", 82, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("GPay", 82, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, Color.parseColor("#334155"))
+        headerRow.addView(makeGridCell("Credit", 88, Gravity.END, true, hdrColor))
+        return headerRow
+    }
+
+    private fun buildGridDataRow(item: LedgerGridRow, rowIndex: Int): LinearLayout {
+        val rowBg = when {
+            item.isReceiptOnly -> Color.parseColor("#ECFDF5")
+            rowIndex % 2 == 1 -> rowAltBg
+            else -> cardWhite
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(rowBg)
+        }
+
+        row.addView(makeGridCell(item.dateStr, 88, Gravity.START, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(item.salesNoStr.ifEmpty { "-" }, 72, Gravity.CENTER, true, headerBlue))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(item.customerName, 135, Gravity.START, true, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(if (item.isReceiptOnly) "-" else fmtQty(item.qty), 68, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(if (item.isReceiptOnly) "-" else fmtMoney(item.rate), 72, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.amount), 88, Gravity.END, true, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.cash), 82, Gravity.END, false, Color.parseColor("#15803D")))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.gpay), 82, Gravity.END, false, Color.parseColor("#0369A1")))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.credit), 88, Gravity.END, true, Color.parseColor("#B91C1C")))
+        return row
+    }
+
+    private fun buildGridTotalRow(
+        totalQty: Double,
+        totalAmt: Double,
+        totalCash: Double,
+        totalGpay: Double,
+        totalCredit: Double
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(totalRowBg)
+        }
+        row.addView(makeGridCell("TOTAL", 88, Gravity.START, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell("-", 72, Gravity.CENTER, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell("Grand Total", 135, Gravity.START, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtQty(totalQty), 68, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell("-", 72, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totalAmt), 88, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totalCash), 82, Gravity.END, true, Color.parseColor("#15803D")))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totalGpay), 82, Gravity.END, true, Color.parseColor("#0369A1")))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totalCredit), 88, Gravity.END, true, Color.parseColor("#B91C1C")))
+        return row
+    }
+
+    private fun triggerRefreshSelectedParty() {
+        val pos = spParty.selectedItemPosition
+        val selected = partyNames.getOrNull(pos) ?: "All Customers"
+        renderLedgerStatement(selected)
     }
 
     private fun loadReportData() {
-        tvStatementBody.text = "Loading $activeReportType..."
         partyNames.clear()
         partyOpeningBal.clear()
 
-        if (activeReportType == "SUPPLIER_STATEMENT") {
-            // Strictly SUPPLIER collection
-            db.collection("suppliers").get().addOnSuccessListener { snap ->
-                for (doc in snap.documents) {
-                    val nm = safeString(doc, "name", "supplierName", "partyName")
-                    if (nm.isNotEmpty()) {
-                        if (!partyNames.any { it.equals(nm, true) }) {
-                            partyNames.add(nm)
-                        }
-                        val opBal = safeDouble(doc, "openingBalance", "opBal", "balance")
-                        partyOpeningBal[nm.lowercase(Locale.getDefault())] = opBal
+        val allLabel = if (activeReportType == "SUPPLIER_STATEMENT") "All Suppliers" else "All Customers"
+        partyNames.add(allLabel)
+
+        val collectionName = if (activeReportType == "SUPPLIER_STATEMENT") "suppliers" else "customers"
+
+        db.collection(collectionName).get().addOnSuccessListener { snap ->
+            val fetchedNames = ArrayList<String>()
+            var allOpeningSum = 0.0
+
+            for (doc in snap.documents) {
+                val nm = safeString(doc, "name", "customerName", "supplierName", "partyName")
+                if (nm.isNotEmpty()) {
+                    if (!fetchedNames.any { it.equals(nm, ignoreCase = true) }) {
+                        fetchedNames.add(nm)
                     }
-                }
-                partyNames.sortBy { it.lowercase(Locale.getDefault()) }
-                spParty.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, partyNames)
-                if (partyNames.isNotEmpty()) {
-                    renderPartyStatement(partyNames[0])
-                } else {
-                    tvStatementBody.text = "No suppliers found."
+                    val opBal = safeDouble(doc, "openingBalance", "opbal", "opBal", "balance")
+                    partyOpeningBal[nm.lowercase(Locale.getDefault())] = opBal
+                    allOpeningSum += opBal
                 }
             }
-        } else {
-            // Strictly CUSTOMER collection (default for CUSTOMER_STATEMENT)
-            db.collection("customers").get().addOnSuccessListener { snap ->
-                for (doc in snap.documents) {
-                    val nm = safeString(doc, "name", "customerName", "partyName")
-                    if (nm.isNotEmpty()) {
-                        if (!partyNames.any { it.equals(nm, true) }) {
-                            partyNames.add(nm)
-                        }
-                        val opBal = safeDouble(doc, "openingBalance", "opBal", "balance")
-                        partyOpeningBal[nm.lowercase(Locale.getDefault())] = opBal
-                    }
-                }
-                partyNames.sortBy { it.lowercase(Locale.getDefault()) }
-                spParty.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, partyNames)
-                if (partyNames.isNotEmpty()) {
-                    renderPartyStatement(partyNames[0])
-                } else {
-                    tvStatementBody.text = "No customers found."
-                }
-            }
+
+            fetchedNames.sortBy { it.lowercase(Locale.getDefault()) }
+            partyNames.addAll(fetchedNames)
+            partyOpeningBal[allLabel.lowercase(Locale.getDefault())] = allOpeningSum
+
+            spParty.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, partyNames)
+            renderLedgerStatement(allLabel)
         }
     }
 
-    private fun renderPartyStatement(partyName: String) {
-        val key = partyName.lowercase(Locale.getDefault())
-        val opBal = partyOpeningBal[key] ?: 0.0
+    private fun renderLedgerStatement(selectedParty: String) {
+        llGridRowsContainer.removeAllViews()
+        llGridRowsContainer.addView(TextView(this).apply {
+            text = "Loading statement records..."
+            textSize = 13f
+            setTextColor(textMuted)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        })
 
-        if (activeReportType == "SUPPLIER_STATEMENT") {
-            db.collection("purchases").get().addOnSuccessListener { purSnap ->
-                var totalPurchase = 0.0
-                val lines = ArrayList<String>()
+        val isAll = selectedParty.equals("All Customers", ignoreCase = true) ||
+            selectedParty.equals("All Suppliers", ignoreCase = true)
 
-                for (d in purSnap.documents) {
-                    val sup = safeString(d, "supplierName", "name", "partyName")
-                    if (sup.equals(partyName, ignoreCase = true)) {
-                        val dt = safeString(d, "date")
-                        val bill = safeString(d, "billNo")
-                        val amt = safeDouble(d, "grandTotal", "amount")
-                        totalPurchase += amt
-                        lines.add("• $dt | $bill | Purchase: Rs. ${fmt(amt)}")
+        val opBal = partyOpeningBal[selectedParty.lowercase(Locale.getDefault())] ?: 0.0
+
+        db.collection("sales").get().addOnSuccessListener { salSnap ->
+            val rows = ArrayList<LedgerGridRow>()
+
+            for (d in salSnap.documents) {
+                val cust = safeString(d, "customerName", "name", "partyName")
+                if (cust.isEmpty()) continue
+                if (!isAll && !cust.equals(selectedParty, ignoreCase = true)) continue
+
+                val (dtStr, dtMs) = parseFlexibleDate(d)
+                if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
+
+                val billNo = safeString(d, "billNo", "salesNo", "invoiceNo")
+                val billInt = extractSalesNumberInt(billNo)
+                val qty = safeDouble(d, "kgs", "qty", "quantity", "netKgs")
+                val rate = safeDouble(d, "rate", "price")
+                val amt = safeDouble(d, "amount", "grandTotal", "totalAmount")
+
+                var cash = safeDouble(d, "cash", "cashAmt", "cashAmount")
+                var gpay = safeDouble(d, "gpay", "gpayAmt", "upi", "upiAmount")
+                var credit = safeDouble(d, "credit", "creditAmt", "creditAmount", "balance")
+
+                // Fallback if older records only stored paymentMode + amount
+                if (cash == 0.0 && gpay == 0.0 && credit == 0.0 && amt > 0.0) {
+                    val mode = safeString(d, "paymentMode", "paymentTag").uppercase(Locale.getDefault())
+                    when {
+                        mode.contains("GPAY") || mode.contains("UPI") -> gpay = amt
+                        mode.contains("CREDIT") -> credit = amt
+                        else -> cash = amt
                     }
                 }
 
-                db.collection("payments").get().addOnSuccessListener { paySnap ->
-                    var totalPaid = 0.0
-                    for (d in paySnap.documents) {
-                        val sup = safeString(d, "supplierName", "partyName", "name")
-                        if (sup.equals(partyName, ignoreCase = true)) {
-                            val dt = safeString(d, "date")
-                            val amt = safeDouble(d, "amount")
-                            totalPaid += amt
-                            lines.add("• $dt | Payment Paid: Rs. ${fmt(amt)}")
-                        }
-                    }
-
-                    val closingBal = opBal + totalPurchase - totalPaid
-                    tvStatementBody.text = buildString {
-                        append("TYPE: SUPPLIER STATEMENT\n")
-                        append("SUPPLIER: $partyName\n")
-                        append("------------------------------------\n")
-                        append("Opening Balance : Rs. ${fmt(opBal)}\n")
-                        append("Total Purchase  : Rs. ${fmt(totalPurchase)}\n")
-                        append("Total Paid      : Rs. ${fmt(totalPaid)}\n")
-                        append("Closing Balance : Rs. ${fmt(closingBal)}\n")
-                        append("------------------------------------\n")
-                        if (lines.isEmpty()) append("No transactions found.")
-                        else lines.forEach { append("$it\n") }
-                    }
-                }
+                rows.add(
+                    LedgerGridRow(
+                        dateStr = dtStr,
+                        dateMs = dtMs,
+                        salesNoStr = billNo,
+                        salesNoInt = billInt,
+                        customerName = cust,
+                        qty = qty,
+                        rate = rate,
+                        amount = amt,
+                        cash = cash,
+                        gpay = gpay,
+                        credit = credit,
+                        isReceiptOnly = false
+                    )
+                )
             }
-        } else {
-            // CUSTOMER STATEMENT: uses ONLY sales & receipts (never supplier/purchases)
-            db.collection("sales").get().addOnSuccessListener { salSnap ->
-                var totalSales = 0.0
-                val lines = ArrayList<String>()
 
-                for (d in salSnap.documents) {
-                    val cust = safeString(d, "customerName", "name", "partyName")
-                    if (cust.equals(partyName, ignoreCase = true)) {
-                        val dt = safeString(d, "date")
-                        val bill = safeString(d, "billNo")
-                        val amt = safeDouble(d, "grandTotal", "amount")
-                        totalSales += amt
-                        lines.add("• $dt | $bill | Sale: Rs. ${fmt(amt)}")
-                    }
+            // Also include separate credit receipts from 'receipts' collection
+            db.collection("receipts").get().addOnSuccessListener { recSnap ->
+                for (d in recSnap.documents) {
+                    val cust = safeString(d, "customerName", "partyName", "name")
+                    if (cust.isEmpty()) continue
+                    if (!isAll && !cust.equals(selectedParty, ignoreCase = true)) continue
+
+                    val (dtStr, dtMs) = parseFlexibleDate(d)
+                    if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
+
+                    val recNo = safeString(d, "receiptNo", "billNo").ifEmpty { "RCPT" }
+                    val amt = safeDouble(d, "amount", "paidAmount")
+                    val mode = safeString(d, "paymentMode", "mode").uppercase(Locale.getDefault())
+                    val cash = if (mode.contains("GPAY") || mode.contains("UPI")) 0.0 else amt
+                    val gpay = if (mode.contains("GPAY") || mode.contains("UPI")) amt else 0.0
+
+                    rows.add(
+                        LedgerGridRow(
+                            dateStr = dtStr,
+                            dateMs = dtMs,
+                            salesNoStr = recNo,
+                            salesNoInt = Int.MAX_VALUE - 1,
+                            customerName = "$cust (Receipt)",
+                            qty = 0.0,
+                            rate = 0.0,
+                            amount = 0.0,
+                            cash = cash,
+                            gpay = gpay,
+                            credit = -amt,
+                            isReceiptOnly = true
+                        )
+                    )
                 }
 
-                db.collection("receipts").get().addOnSuccessListener { recSnap ->
-                    var totalReceived = 0.0
-                    for (d in recSnap.documents) {
-                        val cust = safeString(d, "customerName", "partyName", "name")
-                        if (cust.equals(partyName, ignoreCase = true)) {
-                            val dt = safeString(d, "date")
-                            val amt = safeDouble(d, "amount")
-                            totalReceived += amt
-                            lines.add("• $dt | Receipt: Rs. ${fmt(amt)}")
-                        }
-                    }
+                // Sort strictly by Sales No ascending (numeric), then by date
+                rows.sortWith(
+                    compareBy<LedgerGridRow> { it.salesNoInt }
+                        .thenBy { it.salesNoStr }
+                        .thenBy { it.dateMs }
+                )
 
-                    val closingBal = opBal + totalSales - totalReceived
-                    tvStatementBody.text = buildString {
-                        append("TYPE: CUSTOMER STATEMENT\n")
-                        append("CUSTOMER: $partyName\n")
-                        append("------------------------------------\n")
-                        append("Opening Balance : Rs. ${fmt(opBal)}\n")
-                        append("Total Sales     : Rs. ${fmt(totalSales)}\n")
-                        append("Total Received  : Rs. ${fmt(totalReceived)}\n")
-                        append("Closing Balance : Rs. ${fmt(closingBal)}\n")
-                        append("------------------------------------\n")
-                        if (lines.isEmpty()) append("No transactions found.")
-                        else lines.forEach { append("$it\n") }
-                    }
+                llGridRowsContainer.removeAllViews()
+
+                if (rows.isEmpty()) {
+                    llGridRowsContainer.addView(TextView(this).apply {
+                        text = "No records found for selected filter."
+                        textSize = 13f
+                        setTextColor(textMuted)
+                        setPadding(dp(12), dp(16), dp(12), dp(16))
+                    })
                 }
+
+                var sumQty = 0.0
+                var sumAmt = 0.0
+                var sumCash = 0.0
+                var sumGpay = 0.0
+                var sumCredit = 0.0
+
+                rows.forEachIndexed { idx, rowItem ->
+                    sumQty += rowItem.qty
+                    sumAmt += rowItem.amount
+                    sumCash += rowItem.cash
+                    sumGpay += rowItem.gpay
+                    sumCredit += rowItem.credit
+
+                    llGridRowsContainer.addView(buildGridDataRow(rowItem, idx))
+                    llGridRowsContainer.addView(View(this).apply {
+                        setBackgroundColor(borderGray)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(1)
+                        )
+                    })
+                }
+
+                if (rows.isNotEmpty()) {
+                    llGridRowsContainer.addView(
+                        buildGridTotalRow(sumQty, sumAmt, sumCash, sumGpay, sumCredit)
+                    )
+                }
+
+                val totalPaid = sumCash + sumGpay
+                val closingBal = opBal + sumAmt - totalPaid
+
+                tvSummaryOpening.text = fmtMoney(opBal)
+                tvSummarySales.text = fmtMoney(sumAmt)
+                tvSummaryReceived.text = fmtMoney(totalPaid)
+                tvSummaryClosing.text = fmtMoney(closingBal)
             }
         }
     }
