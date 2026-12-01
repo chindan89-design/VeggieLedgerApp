@@ -134,7 +134,7 @@ class SalesActivity : AppCompatActivity() {
 
     data class GridSaleItem(
         var itemName: String,
-        var qualityCategory: String, // Stored in English
+        var qualityCategory: String,
         var stockId: String,
         var bags: Int,
         var bagCharges: Double,
@@ -351,15 +351,6 @@ class SalesActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
-        val wrapRow1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        // Instead of nesting views inside RadioGroup, add RadioButtons directly with clear styling
-        rg.orientation = LinearLayout.HORIZONTAL
         for ((idx, pair) in coconutTypeMap.withIndex()) {
             val (tamilLabel, englishValue) = pair
             val rb = RadioButton(this).apply {
@@ -375,7 +366,6 @@ class SalesActivity : AppCompatActivity() {
             }
             rg.addView(rb)
         }
-        // Stack cleanly in 2 rows if needed by wrapping in horizontal scroll
         return rg
     }
 
@@ -535,7 +525,6 @@ class SalesActivity : AppCompatActivity() {
             setBackgroundColor(pageBg)
         }
 
-        // HEADER
         val topHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -604,7 +593,6 @@ class SalesActivity : AppCompatActivity() {
         scroll.addView(pageBody)
         rootContainer.addView(scroll)
 
-        // MODE TABS (+ New Bill | Edit Bill)
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = roundBg(cardWhite, 14, borderBlue, 1)
@@ -685,7 +673,7 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME (with Person Name + Skip & OK for Cash)
+        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME (+ Cash Person Name with Skip & OK)
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
@@ -773,7 +761,6 @@ class SalesActivity : AppCompatActivity() {
             }
         }
 
-        // Person Name box shown ONLY when customer is Cash, with Skip and OK buttons
         llCashPersonBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(fieldTint, 9, borderBlue, 1)
@@ -871,7 +858,7 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 3. FULL ROW: STOCK ID (Shows available stock)
+        // 3. FULL ROW: STOCK ID
         val stockFullBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -968,7 +955,7 @@ class SalesActivity : AppCompatActivity() {
         llCoconutSideRow.addView(rgScroll)
         llNewBillView.addView(makeSectionCard("🥥  Coconut Entry (Side by Side)", llCoconutSideRow))
 
-        // 5. ROUND OFF + TOTAL AMOUNT (Side by Side below Amount)
+        // 5. ROUND OFF + TOTAL AMOUNT
         val roundOffRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -998,7 +985,6 @@ class SalesActivity : AppCompatActivity() {
         etOnionRate.addTextChangedListener(calcAllLineWatcher)
         etRoundOff.addTextChangedListener(calcAllLineWatcher)
 
-        // ADD ITEM BUTTON
         btnAddItemToBill = Button(this).apply {
             text = "⊕   Add Item to Sales Bill"
             textSize = 14.5f
@@ -1180,9 +1166,7 @@ class SalesActivity : AppCompatActivity() {
         summaryCard.addView(sumSplit)
         llNewBillView.addView(summaryCard)
 
-        // ----------------------------------------------------------
         // PAYMENT MODE BELOW GRID VIEW & SALES SUMMARY (Cash | GPay | Credit)
-        // ----------------------------------------------------------
         val paymentBelowBody = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1220,9 +1204,7 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(payWatcher)
         etGpayAmt.addTextChangedListener(payWatcher)
 
-        // ----------------------------------------------------------
         // EDIT BILL VIEW (Stock ID Descending + Delete Option)
-        // ----------------------------------------------------------
         llEditBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -1649,7 +1631,6 @@ class SalesActivity : AppCompatActivity() {
                     )
                 }
 
-                // Oldest to Newest for New Sales Entry
                 allBatches.sortBy { it.sortTime }
                 filterBatches()
                 if (::spEditStockId.isInitialized) {
@@ -1955,8 +1936,6 @@ class SalesActivity : AppCompatActivity() {
 
         val billNo = etBillNo.text.toString().trim()
         val cashPerson = etCashPersonName.text.toString().trim()
-        val gpayRef = etGpayRef.text.toString().trim()
-        val creditRef = etCreditRef.text.toString().trim()
         val tag = paymentTag()
         val snapshot = gridItems.map { it.copy(paymentTag = tag) }
 
@@ -1974,10 +1953,8 @@ class SalesActivity : AppCompatActivity() {
                 "name" to customer,
                 "cashPersonName" to cashPerson,
                 "personName" to cashPerson,
-                "gpayRefNo" to gpayRef,
-                "creditRefNo" to creditRef,
                 "itemName" to line.itemName,
-                "qualityCategory" to line.qualityCategory, // Saved in English
+                "qualityCategory" to line.qualityCategory,
                 "coconutType" to line.qualityCategory,
                 "stockId" to line.stockId.ifEmpty { "sto-25-0" },
                 "bags" to line.bags,
@@ -2413,8 +2390,6 @@ class SalesActivity : AppCompatActivity() {
         tvCustomerOutstanding.text = "✓ Out: Rs. 0.00"
         etCashPersonName.setText("")
         tvPersonStatus.text = ""
-        etGpayRef.setText("")
-        etCreditRef.setText("")
 
         isSyncingInputs = true
         etCocoKgs.setText("")
