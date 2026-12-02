@@ -76,11 +76,12 @@ class ReportsHubActivity : AppCompatActivity() {
         val dateMs: Long,
         val billNoInt: Int,
         val supplierName: String,
-        val bagsOrNosStr: String,
-        val bagsCount: Int,
         val itemName: String,
-        val qty: Double,
-        val kudumiKeethuStr: String,
+        val nosOrBagsStr: String,
+        val grossQty: Double,
+        val kudumi: Double,
+        val keethu: Double,
+        val netKgs: Double,
         val rate: Double,
         val amount: Double
     )
@@ -286,7 +287,7 @@ class ReportsHubActivity : AppCompatActivity() {
 
         tvReportSubTitle = TextView(this).apply {
             text = if (activeReportType == "PURCHASE_REPORT") {
-                "THIRUVENI COCONUTS • Date • Bags/Nos • Item • Qty • குடுமி/கீத்து • Rate • Amount"
+                "THIRUVENI COCONUTS • Date • Supplier • Item • Nos/Bags • Qty • Kudumi • Keethu • Net Kgs • Rate • Amount"
             } else {
                 "THIRUVENI COCONUTS • Customer Ledger History (Sorted by Sales No)"
             }
@@ -570,7 +571,7 @@ class ReportsHubActivity : AppCompatActivity() {
 
     // =========================================================================
     // PURCHASE REPORT HEADERS & ROWS:
-    // Date | Bags / Nos | Item | Qty | குடுமி / கீத்து | Rate | Amount | Supplier
+    // Date | Supplier Name | Item | Nos/Bags | Qty | Kudumi | Keethu | Net Kgs | Rate | Amount
     // =========================================================================
     private fun buildPurchaseHeaderRow(): LinearLayout {
         val headerRow = LinearLayout(this).apply {
@@ -582,19 +583,23 @@ class ReportsHubActivity : AppCompatActivity() {
 
         headerRow.addView(makeGridCell("Date", 88, Gravity.START, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Bags / Nos", 84, Gravity.CENTER, true, hdrColor))
+        headerRow.addView(makeGridCell("Supplier Name", 130, Gravity.START, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Item", 95, Gravity.START, true, hdrColor))
+        headerRow.addView(makeGridCell("Item", 88, Gravity.START, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Qty (Kgs)", 78, Gravity.END, true, hdrColor))
+        headerRow.addView(makeGridCell("Nos / Bags", 82, Gravity.CENTER, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("குடுமி / கீத்து", 108, Gravity.CENTER, true, hdrColor))
+        headerRow.addView(makeGridCell("Qty", 74, Gravity.END, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Rate", 72, Gravity.END, true, hdrColor))
+        headerRow.addView(makeGridCell("Kudumi", 68, Gravity.END, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Amount", 92, Gravity.END, true, hdrColor))
+        headerRow.addView(makeGridCell("Keethu", 68, Gravity.END, true, hdrColor))
         addVerticalDivider(headerRow, divCol)
-        headerRow.addView(makeGridCell("Supplier", 125, Gravity.START, true, hdrColor))
+        headerRow.addView(makeGridCell("Net Kgs", 76, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Rate", 70, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Amount", 90, Gravity.END, true, hdrColor))
         return headerRow
     }
 
@@ -607,42 +612,56 @@ class ReportsHubActivity : AppCompatActivity() {
 
         row.addView(makeGridCell(item.dateStr, 88, Gravity.START, false, textDark))
         addVerticalDivider(row)
-        row.addView(makeGridCell(item.bagsOrNosStr, 84, Gravity.CENTER, true, headerBlue))
+        row.addView(makeGridCell(item.supplierName, 130, Gravity.START, true, textDark))
         addVerticalDivider(row)
-        row.addView(makeGridCell(item.itemName, 95, Gravity.START, true, textDark))
+        row.addView(makeGridCell(item.itemName, 88, Gravity.START, true, headerBlue))
         addVerticalDivider(row)
-        row.addView(makeGridCell(fmtQty(item.qty), 78, Gravity.END, true, textDark))
+        row.addView(makeGridCell(item.nosOrBagsStr, 82, Gravity.CENTER, false, textDark))
         addVerticalDivider(row)
-        row.addView(makeGridCell(item.kudumiKeethuStr, 108, Gravity.CENTER, false, textMuted))
+        row.addView(makeGridCell(fmtQty(item.grossQty), 74, Gravity.END, false, textDark))
         addVerticalDivider(row)
-        row.addView(makeGridCell(fmtMoney(item.rate), 72, Gravity.END, false, textDark))
+        row.addView(makeGridCell(fmtQty(item.kudumi), 68, Gravity.END, false, Color.parseColor("#B45309")))
         addVerticalDivider(row)
-        row.addView(makeGridCell(fmtMoney(item.amount), 92, Gravity.END, true, Color.parseColor("#15803D")))
+        row.addView(makeGridCell(fmtQty(item.keethu), 68, Gravity.END, false, Color.parseColor("#B45309")))
         addVerticalDivider(row)
-        row.addView(makeGridCell(item.supplierName, 125, Gravity.START, false, textDark))
+        row.addView(makeGridCell(fmtQty(item.netKgs), 76, Gravity.END, true, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.rate), 70, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.amount), 90, Gravity.END, true, Color.parseColor("#15803D")))
         return row
     }
 
-    private fun buildPurchaseTotalRow(totalBags: Int, totalQty: Double, totalAmt: Double): LinearLayout {
+    private fun buildPurchaseTotalRow(
+        totalGrossQty: Double,
+        totalKudumi: Double,
+        totalKeethu: Double,
+        totalNetKgs: Double,
+        totalAmt: Double
+    ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(totalRowBg)
         }
         row.addView(makeGridCell("TOTAL", 88, Gravity.START, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell(if (totalBags > 0) "$totalBags Bags" else "-", 84, Gravity.CENTER, true, navyDark))
+        row.addView(makeGridCell("Grand Total", 130, Gravity.START, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell("Grand Total", 95, Gravity.START, true, navyDark))
+        row.addView(makeGridCell("-", 88, Gravity.START, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell(fmtQty(totalQty), 78, Gravity.END, true, navyDark))
+        row.addView(makeGridCell("-", 82, Gravity.CENTER, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell("-", 108, Gravity.CENTER, true, navyDark))
+        row.addView(makeGridCell(fmtQty(totalGrossQty), 74, Gravity.END, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell("-", 72, Gravity.END, true, navyDark))
+        row.addView(makeGridCell(fmtQty(totalKudumi), 68, Gravity.END, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell(fmtMoney(totalAmt), 92, Gravity.END, true, Color.parseColor("#14532D")))
+        row.addView(makeGridCell(fmtQty(totalKeethu), 68, Gravity.END, true, navyDark))
         addVerticalDivider(row, headerBlue)
-        row.addView(makeGridCell("-", 125, Gravity.START, true, navyDark))
+        row.addView(makeGridCell(fmtQty(totalNetKgs), 76, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell("-", 70, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totalAmt), 90, Gravity.END, true, Color.parseColor("#14532D")))
         return row
     }
 
@@ -832,6 +851,12 @@ class ReportsHubActivity : AppCompatActivity() {
                         val netKgs = (map["kgs"] as? Number)?.toDouble()
                             ?: (map["netKgs"] as? Number)?.toDouble()
                             ?: safeDouble(d, "totalKgs", "kgs")
+                        val grossKgs = ((map["grossKgs"] as? Number)?.toDouble()
+                            ?: safeDouble(d, "grossKgs")).let { if (it > 0.0) it else netKgs }
+                        val kudumi = (map["kudumiKgs"] as? Number)?.toDouble()
+                            ?: safeDouble(d, "kudumiKgs")
+                        val keethu = (map["keethuKgs"] as? Number)?.toDouble()
+                            ?: safeDouble(d, "keethuKgs")
                         val rate = (map["ratePerKg"] as? Number)?.toDouble()
                             ?: safeDouble(d, "rate")
                         val amt = (map["amount"] as? Number)?.toDouble()
@@ -839,19 +864,11 @@ class ReportsHubActivity : AppCompatActivity() {
                         val cocoNos = (map["coconutNos"] as? Number)?.toInt()
                             ?: (map["nos"] as? Number)?.toInt() ?: 0
                         val bags = (map["bags"] as? Number)?.toInt() ?: 0
-                        val kudumi = (map["kudumiKgs"] as? Number)?.toDouble() ?: 0.0
-                        val keethu = (map["keethuKgs"] as? Number)?.toDouble() ?: 0.0
 
-                        val bagsNosLabel = when {
+                        val nosOrBagsLabel = when {
                             itmName.equals("COCONUT", true) && cocoNos > 0 -> "$cocoNos Nos"
                             bags > 0 -> "$bags Bags"
                             else -> "-"
-                        }
-
-                        val deductionLabel = if (itmName.equals("COCONUT", true) && (kudumi > 0.0 || keethu > 0.0)) {
-                            "கு:${fmtQty(kudumi)} / கீ:${fmtQty(keethu)}"
-                        } else {
-                            "-"
                         }
 
                         rows.add(
@@ -860,11 +877,12 @@ class ReportsHubActivity : AppCompatActivity() {
                                 dateMs = dtMs,
                                 billNoInt = billInt,
                                 supplierName = sup,
-                                bagsOrNosStr = bagsNosLabel,
-                                bagsCount = bags,
                                 itemName = itmName,
-                                qty = netKgs,
-                                kudumiKeethuStr = deductionLabel,
+                                nosOrBagsStr = nosOrBagsLabel,
+                                grossQty = grossKgs,
+                                kudumi = kudumi,
+                                keethu = keethu,
+                                netKgs = netKgs,
                                 rate = rate,
                                 amount = amt
                             )
@@ -872,24 +890,19 @@ class ReportsHubActivity : AppCompatActivity() {
                     }
                 } else {
                     val itmName = safeString(d, "itemName").ifEmpty { "COCONUT" }
-                    val qty = safeDouble(d, "totalKgs", "kgs", "netKgs", "qty")
+                    val netKgs = safeDouble(d, "totalKgs", "kgs", "netKgs", "qty")
+                    val grossKgs = safeDouble(d, "grossKgs").let { if (it > 0.0) it else netKgs }
+                    val kudumi = safeDouble(d, "kudumiKgs")
+                    val keethu = safeDouble(d, "keethuKgs")
                     val rate = safeDouble(d, "rate", "ratePerKg")
                     val amt = safeDouble(d, "grandTotal", "amount")
                     val cocoNos = safeDouble(d, "coconutNos", "totalCoconutNos", "nos").toInt()
                     val bags = safeDouble(d, "totalBags", "bags").toInt()
-                    val kudumi = safeDouble(d, "kudumiKgs")
-                    val keethu = safeDouble(d, "keethuKgs")
 
-                    val bagsNosLabel = when {
+                    val nosOrBagsLabel = when {
                         itmName.equals("COCONUT", true) && cocoNos > 0 -> "$cocoNos Nos"
                         bags > 0 -> "$bags Bags"
                         else -> "-"
-                    }
-
-                    val deductionLabel = if (itmName.equals("COCONUT", true) && (kudumi > 0.0 || keethu > 0.0)) {
-                        "கு:${fmtQty(kudumi)} / கீ:${fmtQty(keethu)}"
-                    } else {
-                        "-"
                     }
 
                     rows.add(
@@ -898,11 +911,12 @@ class ReportsHubActivity : AppCompatActivity() {
                             dateMs = dtMs,
                             billNoInt = billInt,
                             supplierName = sup,
-                            bagsOrNosStr = bagsNosLabel,
-                            bagsCount = bags,
                             itemName = itmName,
-                            qty = qty,
-                            kudumiKeethuStr = deductionLabel,
+                            nosOrBagsStr = nosOrBagsLabel,
+                            grossQty = grossKgs,
+                            kudumi = kudumi,
+                            keethu = keethu,
+                            netKgs = netKgs,
                             rate = rate,
                             amount = amt
                         )
@@ -939,13 +953,17 @@ class ReportsHubActivity : AppCompatActivity() {
                     })
                 }
 
-                var sumBags = 0
-                var sumQty = 0.0
+                var sumGross = 0.0
+                var sumKudumi = 0.0
+                var sumKeethu = 0.0
+                var sumNetKgs = 0.0
                 var sumAmt = 0.0
 
                 rows.forEachIndexed { idx, rowItem ->
-                    sumBags += rowItem.bagsCount
-                    sumQty += rowItem.qty
+                    sumGross += rowItem.grossQty
+                    sumKudumi += rowItem.kudumi
+                    sumKeethu += rowItem.keethu
+                    sumNetKgs += rowItem.netKgs
                     sumAmt += rowItem.amount
 
                     llGridRowsContainer.addView(buildPurchaseDataRow(rowItem, idx))
@@ -959,7 +977,9 @@ class ReportsHubActivity : AppCompatActivity() {
                 }
 
                 if (rows.isNotEmpty()) {
-                    llGridRowsContainer.addView(buildPurchaseTotalRow(sumBags, sumQty, sumAmt))
+                    llGridRowsContainer.addView(
+                        buildPurchaseTotalRow(sumGross, sumKudumi, sumKeethu, sumNetKgs, sumAmt)
+                    )
                 }
 
                 val closingPayable = (opBal + sumAmt - totalPaid).coerceAtLeast(0.0)
