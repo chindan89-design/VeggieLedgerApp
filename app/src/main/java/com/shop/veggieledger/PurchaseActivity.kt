@@ -30,6 +30,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 
 class PurchaseActivity : AppCompatActivity() {
 
@@ -50,8 +51,20 @@ class PurchaseActivity : AppCompatActivity() {
     private lateinit var spItem: Spinner
     private lateinit var etStockLotId: EditText
     private lateinit var btnRefreshLot: TextView
+
+    // Non-Coconut Bags Row
+    private lateinit var llBagsRow: LinearLayout
     private lateinit var etBags: EditText
     private lateinit var etBagCharge: EditText
+
+    // Coconut Keethu (Manual) & Kudumi (3% Auto) Row
+    private lateinit var llCoconutDeductionRow: LinearLayout
+    private lateinit var etKeethuKgs: EditText
+    private lateinit var etKudumiKgs: EditText
+    private lateinit var tvCoconutNetPreview: TextView
+
+    // Kgs & Rate Row
+    private lateinit var tvPurchaseKgsLabel: TextView
     private lateinit var etPurchaseKgs: EditText
     private lateinit var etRatePerKg: EditText
     private lateinit var btnAddItem: Button
@@ -82,7 +95,10 @@ class PurchaseActivity : AppCompatActivity() {
         var lotId: String,
         var bags: Int,
         var bagChargePerBag: Double,
-        var kgs: Double,
+        var grossKgs: Double,
+        var keethuKgs: Double,
+        var kudumiKgs: Double,
+        var kgs: Double, // Net Kgs
         var ratePerKg: Double,
         var amount: Double
     )
@@ -103,7 +119,7 @@ class PurchaseActivity : AppCompatActivity() {
     private val addedItems = ArrayList<PurchaseLineItem>()
     private val savedPurchases = ArrayList<SavedPurchaseDoc>()
 
-    private val itemOptions = listOf("COCONUT", "Tomato", "Onion", "Potato")
+    private val itemOptions = listOf("COCONUT", "Onion", "Tomato", "Potato")
     private val paymentModes = listOf("Credit", "Cash", "GPay / UPI", "Multiple / Split")
 
     private var selectedDateStr = ""
@@ -149,6 +165,7 @@ class PurchaseActivity : AppCompatActivity() {
 
         loadSuppliers()
         generateNextPurchaseBillNo()
+        updateItemSpecificMode()
         refreshAddedItemsTable()
     }
 
@@ -160,6 +177,53 @@ class PurchaseActivity : AppCompatActivity() {
 
     private fun fmtKgs(v: Double): String {
         return String.format(Locale.US, "%.2f", v)
+    }
+
+    private fun isCoconutSelected(): Boolean {
+        val item = spItem.selectedItem?.toString() ?: "COCONUT"
+        return item.equals("COCONUT", ignoreCase = true)
+    }
+
+    // 3% Kudumi calculation: < 0.5 same integer, >= 0.5 add +1
+    private fun calculateKudumi3Percent(grossKgs: Double): Double {
+        if (grossKgs <= 0.0) return 0.0
+        val rawKudumi = grossKgs * 0.03
+        return floor(rawKudumi + 0.5)
+    }
+
+    private fun recalculateCoconutPreview() {
+        if (!isCoconutSelected()) return
+        val gross = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val keethu = etKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val kudumi = calculateKudumi3Percent(gross)
+        val netKgs = (gross - keethu - kudumi).coerceAtLeast(0.0)
+
+        etKudumiKgs.setText(kudumi.toLong().toString())
+        tvCoconutNetPreview.text =
+            "Gross: ${fmtKgs(gross)} kg  |  கீத்து: ${fmtKgs(keethu)}  |  குடுமி (3%): ${kudumi.toLong()}  ➔  Net Kgs: ${fmtKgs(netKgs)}"
+    }
+
+    private fun updateItemSpecificMode() {
+        if (isCoconutSelected()) {
+            llBagsRow.visibility = View.GONE
+            llCoconutDeductionRow.visibility = View.VISIBLE
+            tvCoconutNetPreview.visibility = View.VISIBLE
+            tvPurchaseKgsLabel.text = "Gross Kgs *"
+            etBags.setText("0")
+            etBagCharge.setText("0")
+            recalculateCoconutPreview()
+        } else {
+            llBagsRow.visibility = View.VISIBLE
+            llCoconutDeductionRow.visibility = View.GONE
+            tvCoconutNetPreview.visibility = View.GONE
+            tvPurchaseKgsLabel.text = "Purchase Kgs *"
+            val itemLower = (spItem.selectedItem?.toString() ?: "").lowercase(Locale.getDefault())
+            if (itemLower == "onion") {
+                etBagCharge.setText("10")
+            } else if (etBagCharge.text.toString().trim() == "0") {
+                etBagCharge.setText("10")
+            }
+        }
     }
 
     private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
@@ -211,7 +275,8 @@ class PurchaseActivity : AppCompatActivity() {
         titleText: String,
         required: Boolean = false,
         contentView: View,
-        footerView: View? = null
+        footerView: View? = null,
+        customTitleView: TextView? = null
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -231,7 +296,7 @@ class PurchaseActivity : AppCompatActivity() {
             }
             header.addView(makeMiniBadge("▪"))
 
-            val lbl = TextView(this@PurchaseActivity).apply {
+            val lbl = customTitleView ?: TextView(this@PurchaseActivity).apply {
                 text = if (required) "$titleText *" else titleText
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
@@ -251,7 +316,8 @@ class PurchaseActivity : AppCompatActivity() {
     private fun makeStyledEdit(
         hintText: String,
         inputTypeFlags: Int,
-        tintedBg: Boolean = false
+        tintedBg: Boolean = false,
+        readOnly: Boolean = false
     ): EditText {
         return EditText(this).apply {
             hint = hintText
@@ -264,6 +330,11 @@ class PurchaseActivity : AppCompatActivity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             minHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            if (readOnly) {
+                isFocusable = false
+                isClickable = false
+                isCursorVisible = false
+            }
         }
     }
 
@@ -343,16 +414,6 @@ class PurchaseActivity : AppCompatActivity() {
             setOnClickListener {
                 startActivity(Intent(this@PurchaseActivity, DashboardActivity::class.java))
                 finish()
-            }
-        })
-        topBar.addView(TextView(this).apply {
-            text = "⋮"
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(dp(6), dp(4), dp(4), dp(4))
-            setOnClickListener {
-                Toast.makeText(this@PurchaseActivity, "Wholesale Purchase Ledger", Toast.LENGTH_SHORT).show()
             }
         })
         outerRoot.addView(topBar)
@@ -546,12 +607,7 @@ class PurchaseActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val chosen = itemOptions.getOrNull(position)?.lowercase(Locale.getDefault()) ?: ""
-                    when (chosen) {
-                        "coconut" -> etBagCharge.setText("0")
-                        "onion" -> etBagCharge.setText("10")
-                        else -> if (etBagCharge.text.toString().trim() == "0") etBagCharge.setText("10")
-                    }
+                    updateItemSpecificMode()
                     refreshLotIdForItem()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -589,30 +645,23 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        etBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
-            setText("0")
-        }
-        val bagsBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(etBags)
-        }
-
-        etBagCharge = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
-            setText("0")
-        }
-        val bagChargeBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(etBagCharge)
+        // KGS & RATE ROW
+        tvPurchaseKgsLabel = TextView(this).apply {
+            text = "Gross Kgs *"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
         }
 
-        llNewBillContainer.addView(
-            twoColumnPair(
-                makeFieldCard("No. of Bags", required = false, contentView = bagsBox),
-                makeFieldCard("Bag Charge / Bag (Rs)", required = false, contentView = bagChargeBox)
-            )
-        )
-
-        etPurchaseKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        etPurchaseKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    recalculateCoconutPreview()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
         val kgsBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(etPurchaseKgs)
@@ -626,10 +675,78 @@ class PurchaseActivity : AppCompatActivity() {
 
         llNewBillContainer.addView(
             twoColumnPair(
-                makeFieldCard("Purchase Kgs", required = true, contentView = kgsBox),
+                makeFieldCard("Gross Kgs", required = true, contentView = kgsBox, customTitleView = tvPurchaseKgsLabel),
                 makeFieldCard("Rate / Kg (Rs)", required = true, contentView = rateBox)
             )
         )
+
+        // COCONUT ONLY: கீத்து (Manual) | குடுமி (Auto 3%)
+        etKeethuKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    recalculateCoconutPreview()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        val keethuBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etKeethuKgs)
+        }
+
+        etKudumiKgs = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true, readOnly = true).apply {
+            setText("0")
+        }
+        val kudumiBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etKudumiKgs)
+        }
+
+        llCoconutDeductionRow = twoColumnPair(
+            makeFieldCard("கீத்து (Manual Kgs)", required = false, contentView = keethuBox),
+            makeFieldCard("குடுமி (Auto 3% Kgs)", required = false, contentView = kudumiBox)
+        )
+        llNewBillContainer.addView(llCoconutDeductionRow)
+
+        tvCoconutNetPreview = TextView(this).apply {
+            text = "Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி (3%): 0  ➔  Net Kgs: 0.00"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1E3A8A"))
+            background = roundBg(Color.parseColor("#DBEAFE"), 9, borderBlue, 1)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        llNewBillContainer.addView(tvCoconutNetPreview)
+
+        // NON-COCONUT ONLY: No. of Bags | Bag Charge
+        etBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
+            setText("0")
+        }
+        val bagsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etBags)
+        }
+
+        etBagCharge = makeStyledEdit("10", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
+            setText("10")
+        }
+        val bagChargeBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(etBagCharge)
+        }
+
+        llBagsRow = twoColumnPair(
+            makeFieldCard("No. of Bags", required = false, contentView = bagsBox),
+            makeFieldCard("Bag Charge / Bag (Rs)", required = false, contentView = bagChargeBox)
+        )
+        llNewBillContainer.addView(llBagsRow)
 
         btnAddItem = Button(this).apply {
             text = "⊕   Add Item to Purchase Bill"
@@ -688,7 +805,7 @@ class PurchaseActivity : AppCompatActivity() {
             setBackgroundColor(fieldBlueTint)
             setPadding(dp(6), dp(8), dp(6), dp(8))
         }
-        val cols = listOf("#", "Item", "Bags / Kgs", "Rate", "Amount", "Action")
+        val cols = listOf("#", "Item", "Details / Net Kgs", "Rate", "Amount", "Action")
         for (c in cols) {
             colHeaders.addView(TextView(this).apply {
                 text = c
@@ -699,7 +816,7 @@ class PurchaseActivity : AppCompatActivity() {
                 minimumWidth = when (c) {
                     "#" -> dp(32)
                     "Item" -> dp(88)
-                    "Bags / Kgs" -> dp(115)
+                    "Details / Net Kgs" -> dp(135)
                     "Rate" -> dp(72)
                     "Amount" -> dp(84)
                     else -> dp(86)
@@ -761,7 +878,7 @@ class PurchaseActivity : AppCompatActivity() {
             setPadding(0, dp(3), 0, dp(3))
         }
         tvSummaryKgs = TextView(this).apply {
-            text = "Total Purchase Kgs :  0.00 Kgs"
+            text = "Total Net Kgs      :  0.00 Kgs"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
@@ -1031,23 +1148,29 @@ class PurchaseActivity : AppCompatActivity() {
     }
 
     private fun addOrUpdatePurchaseItem() {
-        val itemName = spItem.selectedItem?.toString() ?: "Tomato"
+        val itemName = spItem.selectedItem?.toString() ?: "COCONUT"
+        val isCoco = itemName.equals("coconut", ignoreCase = true)
 
-        val bags = etBags.text.toString().trim().toIntOrNull() ?: 0
-        val bagCharge = etBagCharge.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val kgs = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        val bags = if (isCoco) 0 else (etBags.text.toString().trim().toIntOrNull() ?: 0)
+        val bagCharge = if (isCoco) 0.0 else (etBagCharge.text.toString().trim().toDoubleOrNull() ?: 0.0)
+        val grossKgs = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
 
-        if (kgs <= 0.0 || rate <= 0.0) {
-            Toast.makeText(
-                this,
-                "Enter Purchase Kgs and Rate / Kg",
-                Toast.LENGTH_SHORT
-            ).show()
+        if (grossKgs <= 0.0 || rate <= 0.0) {
+            Toast.makeText(this, "Enter Kgs and Rate / Kg", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val baseAmount = kgs * rate
+        val keethuKgs = if (isCoco) (etKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
+        val kudumiKgs = if (isCoco) calculateKudumi3Percent(grossKgs) else 0.0
+        val netKgs = if (isCoco) (grossKgs - keethuKgs - kudumiKgs).coerceAtLeast(0.0) else grossKgs
+
+        if (netKgs <= 0.0) {
+            Toast.makeText(this, "Net Kgs must be greater than 0", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val baseAmount = netKgs * rate
 
         val effectiveBagCharge = when (itemName.lowercase(Locale.getDefault())) {
             "onion" -> 10.0
@@ -1055,7 +1178,7 @@ class PurchaseActivity : AppCompatActivity() {
             else -> bagCharge
         }
 
-        val roundedBaseAmount = kotlin.math.floor(baseAmount + 0.5)
+        val roundedBaseAmount = floor(baseAmount + 0.5)
 
         val itemAmt = when (itemName.lowercase(Locale.getDefault())) {
             "onion" -> roundedBaseAmount + (bags * 10.0)
@@ -1072,7 +1195,10 @@ class PurchaseActivity : AppCompatActivity() {
             lotId = lotId,
             bags = bags,
             bagChargePerBag = effectiveBagCharge,
-            kgs = kgs,
+            grossKgs = grossKgs,
+            keethuKgs = keethuKgs,
+            kudumiKgs = kudumiKgs,
+            kgs = netKgs,
             ratePerKg = rate,
             amount = itemAmt
         )
@@ -1087,7 +1213,10 @@ class PurchaseActivity : AppCompatActivity() {
 
         etBags.setText("0")
         etPurchaseKgs.setText("")
+        etKeethuKgs.setText("")
+        etKudumiKgs.setText("0")
         etRatePerKg.setText("")
+        recalculateCoconutPreview()
 
         refreshLotIdForItem()
         refreshAddedItemsTable()
@@ -1125,7 +1254,7 @@ class PurchaseActivity : AppCompatActivity() {
                 fun cell(txt: String, wDp: Int, bold: Boolean = false, colorHex: Int = inkDark, align: Int = Gravity.CENTER): TextView {
                     return TextView(this).apply {
                         text = txt
-                        textSize = 12f
+                        textSize = 11.5f
                         if (bold) setTypeface(null, Typeface.BOLD)
                         setTextColor(colorHex)
                         gravity = align
@@ -1133,15 +1262,21 @@ class PurchaseActivity : AppCompatActivity() {
                     }
                 }
 
-                val bagsKgsText = if (rowItem.bags > 0) {
-                    "${rowItem.bags} Bags\n(${fmtKgs(rowItem.kgs)} Kgs)"
-                } else {
-                    "${fmtKgs(rowItem.kgs)} Kgs"
+                val detailsText = when {
+                    rowItem.itemName.equals("COCONUT", ignoreCase = true) -> {
+                        "G:${fmtKgs(rowItem.grossKgs)} | கீத்து:${fmtKgs(rowItem.keethuKgs)} | குடுமி:${rowItem.kudumiKgs.toLong()}\nNet: ${fmtKgs(rowItem.kgs)} Kgs"
+                    }
+                    rowItem.bags > 0 -> {
+                        "${rowItem.bags} Bags\n(${fmtKgs(rowItem.kgs)} Kgs)"
+                    }
+                    else -> {
+                        "${fmtKgs(rowItem.kgs)} Kgs"
+                    }
                 }
 
                 rowView.addView(cell((idx + 1).toString(), 32, true, inkDark, Gravity.START))
                 rowView.addView(cell(rowItem.itemName, 88, true, inkDark, Gravity.START))
-                rowView.addView(cell(bagsKgsText, 115, false, inkDark, Gravity.CENTER))
+                rowView.addView(cell(detailsText, 145, false, inkDark, Gravity.CENTER))
                 rowView.addView(cell("₹${fmtMoney(rowItem.ratePerKg)}", 72, false, inkDark, Gravity.CENTER))
                 rowView.addView(cell("₹${fmtMoney(rowItem.amount)}", 84, true, inkDark, Gravity.CENTER))
 
@@ -1165,14 +1300,17 @@ class PurchaseActivity : AppCompatActivity() {
                         btnAddItem.text = "✓   Update Item in Purchase Bill"
                         val iIdx = itemOptions.indexOfFirst { it.equals(rowItem.itemName, true) }
                         if (iIdx >= 0) spItem.setSelection(iIdx)
+                        updateItemSpecificMode()
                         etStockLotId.setText(rowItem.lotId)
                         etBags.setText(rowItem.bags.toString())
                         etBagCharge.setText(
                             if (abs(rowItem.bagChargePerBag % 1.0) < 0.005) rowItem.bagChargePerBag.toLong().toString()
                             else fmtMoney(rowItem.bagChargePerBag)
                         )
-                        etPurchaseKgs.setText(fmtKgs(rowItem.kgs))
+                        etPurchaseKgs.setText(fmtKgs(rowItem.grossKgs))
+                        etKeethuKgs.setText(if (rowItem.keethuKgs > 0.0) fmtKgs(rowItem.keethuKgs) else "")
                         etRatePerKg.setText(fmtMoney(rowItem.ratePerKg))
+                        recalculateCoconutPreview()
                     }
                 }
 
@@ -1201,7 +1339,7 @@ class PurchaseActivity : AppCompatActivity() {
         }
 
         tvSummaryBags.text = "Total Bags          :  $totalBags"
-        tvSummaryKgs.text = "Total Purchase Kgs :  ${fmtKgs(totalKgs)} Kgs"
+        tvSummaryKgs.text = "Total Net Kgs      :  ${fmtKgs(totalKgs)} Kgs"
         tvSummaryBagCharges.text = "Bag Charges       :  ₹${fmtMoney(totalBagCharges)}"
         tvGrandTotal.text = "₹${fmtMoney(grandTotal)}"
     }
@@ -1229,6 +1367,9 @@ class PurchaseActivity : AppCompatActivity() {
         val billNo = etBillNo.text.toString().trim()
         val payMode = spPaymentMode.selectedItem?.toString() ?: "Credit"
         val totalBags = addedItems.sumOf { it.bags }
+        val totalGrossKgs = addedItems.sumOf { it.grossKgs }
+        val totalKeethuKgs = addedItems.sumOf { it.keethuKgs }
+        val totalKudumiKgs = addedItems.sumOf { it.kudumiKgs }
         val totalKgs = addedItems.sumOf { it.kgs }
         val totalBagCharges = addedItems.sumOf { it.bags * it.bagChargePerBag }
         val grandTotal = addedItems.sumOf { it.amount }
@@ -1243,7 +1384,11 @@ class PurchaseActivity : AppCompatActivity() {
                 "lotId" to line.lotId,
                 "bags" to line.bags,
                 "bagChargePerBag" to line.bagChargePerBag,
+                "grossKgs" to line.grossKgs,
+                "keethuKgs" to line.keethuKgs,
+                "kudumiKgs" to line.kudumiKgs,
                 "kgs" to line.kgs,
+                "netKgs" to line.kgs,
                 "ratePerKg" to line.ratePerKg,
                 "amount" to line.amount
             )
@@ -1257,6 +1402,9 @@ class PurchaseActivity : AppCompatActivity() {
             "paymentMode" to payMode,
             "status" to statusText,
             "totalBags" to totalBags,
+            "grossKgs" to totalGrossKgs,
+            "keethuKgs" to totalKeethuKgs,
+            "kudumiKgs" to totalKudumiKgs,
             "totalKgs" to totalKgs,
             "bagCharges" to totalBagCharges,
             "grandTotal" to grandTotal,
@@ -1279,7 +1427,9 @@ class PurchaseActivity : AppCompatActivity() {
                     "name" to line.itemName,
                     "availableBags" to line.bags,
                     "bags" to line.bags,
-                    "grossKgs" to line.kgs,
+                    "grossKgs" to line.grossKgs,
+                    "keethuKgs" to line.keethuKgs,
+                    "kudumiKgs" to line.kudumiKgs,
                     "totalKgs" to line.kgs,
                     "kgs" to line.kgs,
                     "netKgs" to line.kgs,
@@ -1320,7 +1470,10 @@ class PurchaseActivity : AppCompatActivity() {
         etBags.setText("0")
         etBagCharge.setText("0")
         etPurchaseKgs.setText("")
+        etKeethuKgs.setText("")
+        etKudumiKgs.setText("0")
         etRatePerKg.setText("")
+        updateItemSpecificMode()
         refreshAddedItemsTable()
         generateNextPurchaseBillNo()
     }
