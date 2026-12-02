@@ -546,6 +546,12 @@ class PurchaseActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val chosen = itemOptions.getOrNull(position)?.lowercase(Locale.getDefault()) ?: ""
+                    when (chosen) {
+                        "coconut" -> etBagCharge.setText("0")
+                        "onion" -> etBagCharge.setText("10")
+                        else -> if (etBagCharge.text.toString().trim() == "0") etBagCharge.setText("10")
+                    }
                     refreshLotIdForItem()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -591,8 +597,8 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etBags)
         }
 
-        etBagCharge = makeStyledEdit("10", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
-            setText("10")
+        etBagCharge = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true).apply {
+            setText("0")
         }
         val bagChargeBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1026,24 +1032,46 @@ class PurchaseActivity : AppCompatActivity() {
 
     private fun addOrUpdatePurchaseItem() {
         val itemName = spItem.selectedItem?.toString() ?: "Tomato"
+
         val bags = etBags.text.toString().trim().toIntOrNull() ?: 0
         val bagCharge = etBagCharge.text.toString().trim().toDoubleOrNull() ?: 0.0
         val kgs = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etRatePerKg.text.toString().trim().toDoubleOrNull() ?: 0.0
 
         if (kgs <= 0.0 || rate <= 0.0) {
-            Toast.makeText(this, "Enter Purchase Kgs and Rate / Kg", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "Enter Purchase Kgs and Rate / Kg",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
 
-        val itemAmt = (kgs * rate) + (bags * bagCharge)
-        val lotId = etStockLotId.text.toString().trim().ifEmpty { "SUP-010-01" }
+        val baseAmount = kgs * rate
+
+        val effectiveBagCharge = when (itemName.lowercase(Locale.getDefault())) {
+            "onion" -> 10.0
+            "coconut" -> 0.0
+            else -> bagCharge
+        }
+
+        val roundedBaseAmount = kotlin.math.floor(baseAmount + 0.5)
+
+        val itemAmt = when (itemName.lowercase(Locale.getDefault())) {
+            "onion" -> roundedBaseAmount + (bags * 10.0)
+            "coconut" -> roundedBaseAmount
+            else -> baseAmount + (bags * effectiveBagCharge)
+        }
+
+        val lotId = etStockLotId.text.toString()
+            .trim()
+            .ifEmpty { "SUP-010-01" }
 
         val line = PurchaseLineItem(
             itemName = itemName,
             lotId = lotId,
             bags = bags,
-            bagChargePerBag = bagCharge,
+            bagChargePerBag = effectiveBagCharge,
             kgs = kgs,
             ratePerKg = rate,
             amount = itemAmt
@@ -1060,6 +1088,7 @@ class PurchaseActivity : AppCompatActivity() {
         etBags.setText("0")
         etPurchaseKgs.setText("")
         etRatePerKg.setText("")
+
         refreshLotIdForItem()
         refreshAddedItemsTable()
     }
@@ -1289,7 +1318,7 @@ class PurchaseActivity : AppCompatActivity() {
         spPaymentMode.setSelection(0)
         spItem.setSelection(0)
         etBags.setText("0")
-        etBagCharge.setText("10")
+        etBagCharge.setText("0")
         etPurchaseKgs.setText("")
         etRatePerKg.setText("")
         refreshAddedItemsTable()
