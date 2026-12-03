@@ -87,7 +87,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         return ""
     }
 
-    // Normalize customer names so "Youvaraj(coconut)" and "Youvaraj (coconut)" always map together
     private fun normName(raw: String): String {
         return raw.trim().replace("\\s+".toRegex(), " ").lowercase(Locale.getDefault())
     }
@@ -253,7 +252,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         return dateToYmdInt(str)
     }
 
-    // Converts Excel serial date (e.g. 46351 -> 25-11-2026) accurately without timezone shift
     private fun numericDateToYmd(num: Long): Int {
         if (num in 30000..70000) {
             val baseCal = Calendar.getInstance().apply {
@@ -299,7 +297,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
             db.collection("sales").get().addOnSuccessListener { salesSnap ->
                 db.collection("receipts").get().addOnSuccessListener { recSnap ->
 
-                    // Unified customer registry: maps BOTH docId and normalized name -> single canonical key
                     val idToCanonical = HashMap<String, String>()
                     val nameToCanonical = HashMap<String, String>()
                     val canonicalDisplayName = LinkedHashMap<String, String>()
@@ -321,9 +318,10 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         canonicalOpBal[cKey] = safeDouble(doc, "opbal", "openingBalance", "opBal")
                     }
 
+                    // Includes "Cash" as well as all named customers
                     fun resolveCanonicalKey(docIdRaw: String, nameRaw: String): String {
-                        val nName = normName(nameRaw)
-                        if (nName == "cash") return ""
+                        val effectiveName = nameRaw.trim().ifEmpty { "Cash" }
+                        val nName = normName(effectiveName)
                         if (docIdRaw.isNotEmpty() && idToCanonical.containsKey(docIdRaw)) {
                             return idToCanonical[docIdRaw]!!
                         }
@@ -332,11 +330,10 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                             if (docIdRaw.isNotEmpty()) idToCanonical[docIdRaw] = existing
                             return existing
                         }
-                        if (nName.isEmpty()) return ""
                         val newKey = "NAME_$nName"
                         nameToCanonical[nName] = newKey
                         if (docIdRaw.isNotEmpty()) idToCanonical[docIdRaw] = newKey
-                        canonicalDisplayName[newKey] = nameRaw.trim()
+                        canonicalDisplayName[newKey] = effectiveName
                         canonicalPhone[newKey] = ""
                         canonicalOpBal[newKey] = 0.0
                         return newKey
@@ -352,7 +349,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
                     val receiptLinkedRefs = HashSet<String>()
 
-                    // 1. Process Receipts (Strictly up to targetYmd)
+                    // 1. Process Receipts
                     for (doc in recSnap.documents) {
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
@@ -390,7 +387,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 2. Process Sales (Strictly up to targetYmd)
+                    // 2. Process Sales (Including Cash Sales & Split Cash/GPay)
                     for (doc in salesSnap.documents) {
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
@@ -450,7 +447,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         val prevInc = prevIncomeMap[cKey] ?: 0.0
                         val prevDisc = prevDiscMap[cKey] ?: 0.0
 
-                        // Exact Closing Balance of (Target Date - 1) = Opening Balance of Target Date
                         val todayOpBal = (masterOpBal + prevSales - prevInc - prevDisc).coerceAtLeast(0.0)
 
                         val todaySales = todaySalesMap[cKey] ?: 0.0
