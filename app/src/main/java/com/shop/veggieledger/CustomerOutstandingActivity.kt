@@ -24,6 +24,7 @@ import android.widget.TableRow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,7 +61,29 @@ class CustomerOutstandingActivity : AppCompatActivity() {
     }
 
     private fun fmtVal(value: Double): String {
-        return if (abs(value) < 0.005) "-" else String.format(Locale.getDefault(), "%.2f", value)
+        return if (abs(value) < 0.005) "-" else String.format(Locale.US, "%.2f", value)
+    }
+
+    private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
+        for (k in keys) {
+            val raw = doc.get(k) ?: continue
+            when (raw) {
+                is Number -> return raw.toDouble()
+                is String -> {
+                    val parsed = raw.trim().replace("₹", "").replace(",", "").toDoubleOrNull()
+                    if (parsed != null) return parsed
+                }
+            }
+        }
+        return 0.0
+    }
+
+    private fun safeString(doc: DocumentSnapshot, vararg keys: String): String {
+        for (k in keys) {
+            val s = doc.get(k)?.toString()?.trim()
+            if (!s.isNullOrEmpty() && !s.equals("null", ignoreCase = true)) return s
+        }
+        return ""
     }
 
     private fun buildA4ScreenUi(cal: Calendar) {
@@ -209,6 +232,33 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         setContentView(rootScroll)
     }
 
+    // Handles both dd-MM-yyyy strings AND numeric Excel serial dates (e.g. 46351) / timestamps
+    private fun extractYmdInt(doc: DocumentSnapshot): Int {
+        val rawDate = doc.get("date") ?: doc.get("salesDate") ?: doc.get("billDate")
+        if (rawDate is Number) {
+            return numericDateToYmd(rawDate.toLong())
+        }
+        val str = safeString(doc, "date", "salesDate", "billDate")
+        if (str.isEmpty()) return -1
+
+        val asLong = str.toLongOrNull()
+        if (asLong != null) {
+            return numericDateToYmd(asLong)
+        }
+        return dateToYmdInt(str)
+    }
+
+    private fun numericDateToYmd(num: Long): Int {
+        val ms = when {
+            num in 30000..70000 -> (num - 25569L) * 86400000L // Excel serial date (e.g., 46351)
+            num > 100000000000L -> num // Epoch millis
+            num > 1000000000L -> num * 1000L // Epoch seconds
+            else -> return -1
+        }
+        val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = ms }
+        return (c.get(Calendar.YEAR) * 10000) + ((c.get(Calendar.MONTH) + 1) * 100) + c.get(Calendar.DAY_OF_MONTH)
+    }
+
     private fun dateToYmdInt(dateStr: String): Int {
         val clean = dateStr.trim().substringBefore(" ")
         if (clean.isEmpty()) return -1
@@ -242,26 +292,57 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                     val todayIncomeMap = HashMap<String, Double>()
                     val todayDiscMap = HashMap<String, Double>()
 
-                    // Track linked billNos/saleIds already recorded in receipts to prevent double counting
+                    // Collect all customer names from both 'customers' and 'sales'/'receipts'
+                    val allDiscoveredNames = LinkedHashMap<String, String>() // lowercase -> display name
+                    val masterIdByName = HashMap<String, String>()
+                    val masterPhoneByKey = HashMap<String, String>()
+                    val masterOpBalByKey = HashMap<String, Double>()
+                    val masterCurrBalByKey = HashMap<String, Double>()
+
+                    for (doc in custSnap.documents) {
+                        val name = safeString(doc, "name", "customerName")
+                        if (name.isEmpty()) continue
+                        val lower = name.lowercase(Locale.getDefault())
+                        allDiscoveredNames[lower] = name
+                        masterIdByName[lower] = doc.id
+
+                        val phone = safeString(doc, "contact", "phone", "mobile", "contactNo")
+                        val cleanPhone = if (phone == "0" || phone == "-") "" else phone
+                        masterPhoneByKey[doc.id] = cleanPhone
+                        masterPhoneByKey["NAME_$lower"] = cleanPhone
+
+                        val opBal = safeDouble(doc, "opbal", "openingBalance", "opBal")
+                        val currBal = safeDouble(doc, "currentBalance", "outstanding", "balance")
+                        masterOpBalByKey[doc.id] = opBal
+                        masterOpBalByKey["NAME_$lower"] = opBal
+                        masterCurrBalByKey[doc.id] = currBal
+                        masterCurrBalByKey["NAME_$lower"] = currBal
+                    }
+
                     val receiptLinkedRefs = HashSet<String>()
 
-                    // 1. Process Receipts FIRST so we know every receipt already entered
-                    for (doc in recSnap) {
-                        val d = doc.getString("date") ?: ""
-                        val docYmd = dateToYmdInt(d)
-                        if (docYmd <= 0 || docYmd > targetYmd) continue
+                    // 1. Process Receipts
+                    for (doc in recSnap.documents) {
+                        val docYmd = extractYmdInt(doc)
+                        if (docYmd > 0 && docYmd > targetYmd) continue
 
-                        val linkedBill = (doc.getString("billNo") ?: doc.getString("saleId") ?: "").trim().lowercase(Locale.getDefault())
+                        val linkedBill = safeString(doc, "billNo", "saleId").lowercase(Locale.getDefault())
                         if (linkedBill.isNotEmpty()) {
                             receiptLinkedRefs.add(linkedBill)
                         }
 
-                        val cId = doc.getString("customerId") ?: ""
-                        val cName = (doc.getString("customerName") ?: "").trim().lowercase(Locale.getDefault())
-                        val amt = doc.getDouble("amount") ?: 0.0
-                        val disc = doc.getDouble("discount") ?: 0.0
+                        val cId = safeString(doc, "customerId")
+                        val cNameRaw = safeString(doc, "customerName", "name", "partyName")
+                        val cName = cNameRaw.lowercase(Locale.getDefault())
+                        if (cName.isNotEmpty() && !allDiscoveredNames.containsKey(cName) && cName != "cash") {
+                            allDiscoveredNames[cName] = cNameRaw
+                        }
 
-                        if (docYmd < targetYmd) {
+                        val amt = safeDouble(doc, "amount", "paidAmount")
+                        val disc = safeDouble(doc, "discount")
+                        val isToday = (docYmd == targetYmd)
+
+                        if (!isToday) {
                             if (cId.isNotEmpty()) {
                                 prevIncomeMap[cId] = (prevIncomeMap[cId] ?: 0.0) + amt
                                 prevDiscMap[cId] = (prevDiscMap[cId] ?: 0.0) + disc
@@ -282,50 +363,61 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 2. Process Sales (Add Cash/GPay to Income ONLY if not already counted via receipts)
-                    for (doc in salesSnap) {
-                        val d = doc.getString("date") ?: ""
-                        val docYmd = dateToYmdInt(d)
-                        if (docYmd <= 0 || docYmd > targetYmd) continue
+                    // 2. Process Sales (Supports numeric dates, split cash/gpay/credit, and paymentMode/payMode)
+                    for (doc in salesSnap.documents) {
+                        val docYmd = extractYmdInt(doc)
+                        if (docYmd > 0 && docYmd > targetYmd) continue
 
-                        val pMode = (doc.getString("payMode") ?: "Credit").trim()
-                        val isCredit = pMode.equals("Credit", ignoreCase = true)
-                        val billNo = (doc.getString("billNo") ?: "").trim().lowercase(Locale.getDefault())
+                        val cId = safeString(doc, "customerId")
+                        val cNameRaw = safeString(doc, "customerName", "name", "partyName")
+                        val cName = cNameRaw.lowercase(Locale.getDefault())
+                        if (cName.isEmpty() || cName == "cash") continue
 
-                        val cId = doc.getString("customerId") ?: ""
-                        val cName = (doc.getString("customerName") ?: "").trim().lowercase(Locale.getDefault())
-                        val tot = doc.getDouble("grandTotal") ?: 0.0
+                        if (!allDiscoveredNames.containsKey(cName)) {
+                            allDiscoveredNames[cName] = cNameRaw
+                        }
 
+                        val tot = safeDouble(doc, "grandTotal", "amount", "totalAmount")
+                        val billNo = safeString(doc, "billNo").lowercase(Locale.getDefault())
                         val alreadyInReceipts = (billNo.isNotEmpty() && receiptLinkedRefs.contains(billNo)) ||
-                                receiptLinkedRefs.contains(doc.id.lowercase(Locale.getDefault()))
+                            receiptLinkedRefs.contains(doc.id.lowercase(Locale.getDefault()))
 
-                        val unlinkedCashPaid = if (!isCredit && !alreadyInReceipts) tot else 0.0
+                        // Calculate immediate cash/gpay paid on the bill itself
+                        val explicitCash = safeDouble(doc, "cash", "cashAmt", "cashAmount")
+                        val explicitGpay = safeDouble(doc, "gpay", "gpayAmt", "upi", "upiAmount")
+                        val explicitCredit = safeDouble(doc, "credit", "creditAmt", "creditAmount", "balanceAmount")
+                        val pMode = safeString(doc, "paymentMode", "payMode", "paymentTag")
 
-                        if (docYmd < targetYmd) {
+                        val unlinkedPaidOnBill = when {
+                            alreadyInReceipts -> 0.0
+                            explicitCash > 0.0 || explicitGpay > 0.0 -> explicitCash + explicitGpay
+                            explicitCredit > 0.0 -> (tot - explicitCredit).coerceAtLeast(0.0)
+                            pMode.equals("Credit", ignoreCase = true) -> 0.0
+                            else -> tot
+                        }
+
+                        val isToday = (docYmd == targetYmd)
+                        if (!isToday) {
                             if (cId.isNotEmpty()) {
                                 prevSalesMap[cId] = (prevSalesMap[cId] ?: 0.0) + tot
-                                if (unlinkedCashPaid > 0.0) {
-                                    prevIncomeMap[cId] = (prevIncomeMap[cId] ?: 0.0) + unlinkedCashPaid
+                                if (unlinkedPaidOnBill > 0.0) {
+                                    prevIncomeMap[cId] = (prevIncomeMap[cId] ?: 0.0) + unlinkedPaidOnBill
                                 }
                             }
-                            if (cName.isNotEmpty()) {
-                                prevSalesMap["NAME_$cName"] = (prevSalesMap["NAME_$cName"] ?: 0.0) + tot
-                                if (unlinkedCashPaid > 0.0) {
-                                    prevIncomeMap["NAME_$cName"] = (prevIncomeMap["NAME_$cName"] ?: 0.0) + unlinkedCashPaid
-                                }
+                            prevSalesMap["NAME_$cName"] = (prevSalesMap["NAME_$cName"] ?: 0.0) + tot
+                            if (unlinkedPaidOnBill > 0.0) {
+                                prevIncomeMap["NAME_$cName"] = (prevIncomeMap["NAME_$cName"] ?: 0.0) + unlinkedPaidOnBill
                             }
                         } else {
                             if (cId.isNotEmpty()) {
                                 todaySalesMap[cId] = (todaySalesMap[cId] ?: 0.0) + tot
-                                if (unlinkedCashPaid > 0.0) {
-                                    todayIncomeMap[cId] = (todayIncomeMap[cId] ?: 0.0) + unlinkedCashPaid
+                                if (unlinkedPaidOnBill > 0.0) {
+                                    todayIncomeMap[cId] = (todayIncomeMap[cId] ?: 0.0) + unlinkedPaidOnBill
                                 }
                             }
-                            if (cName.isNotEmpty()) {
-                                todaySalesMap["NAME_$cName"] = (todaySalesMap["NAME_$cName"] ?: 0.0) + tot
-                                if (unlinkedCashPaid > 0.0) {
-                                    todayIncomeMap["NAME_$cName"] = (todayIncomeMap["NAME_$cName"] ?: 0.0) + unlinkedCashPaid
-                                }
+                            todaySalesMap["NAME_$cName"] = (todaySalesMap["NAME_$cName"] ?: 0.0) + tot
+                            if (unlinkedPaidOnBill > 0.0) {
+                                todayIncomeMap["NAME_$cName"] = (todayIncomeMap["NAME_$cName"] ?: 0.0) + unlinkedPaidOnBill
                             }
                         }
                     }
@@ -335,37 +427,35 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                     customerNames.clear()
                     customerNames.add("ALL CUSTOMERS")
 
-                    val sortedCusts = custSnap.documents.sortedBy { doc ->
-                        (doc.getString("name") ?: "").lowercase(Locale.getDefault())
-                    }
+                    val sortedEntries = allDiscoveredNames.entries.sortedBy { it.key }
 
-                    for (doc in sortedCusts) {
-                        val name = doc.getString("name")?.trim() ?: continue
-                        val phone = (doc.getString("contact")
-                            ?: doc.getString("phone")
-                            ?: doc.getString("mobile")
-                            ?: doc.getString("contactNo")
-                            ?: "").trim()
-                        val cleanPhone = if (phone == "0" || phone == "-") "" else phone
+                    for ((lowerName, displayName) in sortedEntries) {
+                        val docId = masterIdByName[lowerName] ?: ""
+                        val nameKey = "NAME_$lowerName"
+                        val cleanPhone = masterPhoneByKey[docId] ?: masterPhoneByKey[nameKey] ?: ""
+                        val masterOpBal = masterOpBalByKey[docId] ?: masterOpBalByKey[nameKey] ?: 0.0
+                        val masterCurrBal = masterCurrBalByKey[docId] ?: masterCurrBalByKey[nameKey] ?: 0.0
 
-                        val nameKey = "NAME_${name.lowercase(Locale.getDefault())}"
-                        val masterOpBal = doc.getDouble("opbal") ?: doc.getDouble("openingBalance") ?: 0.0
+                        val prevSales = prevSalesMap[docId] ?: prevSalesMap[nameKey] ?: 0.0
+                        val prevInc = prevIncomeMap[docId] ?: prevIncomeMap[nameKey] ?: 0.0
+                        val prevDisc = prevDiscMap[docId] ?: prevDiscMap[nameKey] ?: 0.0
+                        var todayOpBal = (masterOpBal + prevSales - prevInc - prevDisc).coerceAtLeast(0.0)
 
-                        val prevSales = prevSalesMap[doc.id] ?: prevSalesMap[nameKey] ?: 0.0
-                        val prevInc = prevIncomeMap[doc.id] ?: prevIncomeMap[nameKey] ?: 0.0
-                        val prevDisc = prevDiscMap[doc.id] ?: prevDiscMap[nameKey] ?: 0.0
-                        val todayOpBal = (masterOpBal + prevSales - prevInc - prevDisc).coerceAtLeast(0.0)
+                        val todaySales = todaySalesMap[docId] ?: todaySalesMap[nameKey] ?: 0.0
+                        val todayInc = todayIncomeMap[docId] ?: todayIncomeMap[nameKey] ?: 0.0
+                        val todayDisc = todayDiscMap[docId] ?: todayDiscMap[nameKey] ?: 0.0
 
-                        val todaySales = todaySalesMap[doc.id] ?: todaySalesMap[nameKey] ?: 0.0
-                        val todayInc = todayIncomeMap[doc.id] ?: todayIncomeMap[nameKey] ?: 0.0
-                        val todayDisc = todayDiscMap[doc.id] ?: todayDiscMap[nameKey] ?: 0.0
+                        // If ledger calculation yields 0 but master doc explicitly has currentBalance > 0, honor it
+                        if (todayOpBal == 0.0 && todaySales == 0.0 && masterCurrBal > 0.01) {
+                            todayOpBal = masterCurrBal
+                        }
 
                         val todayClBal = (todayOpBal + todaySales - todayInc - todayDisc).coerceAtLeast(0.0)
 
-                        customerNames.add(name)
+                        customerNames.add(displayName)
 
                         val obj = JSONObject()
-                        obj.put("name", name)
+                        obj.put("name", displayName)
                         obj.put("phone", cleanPhone)
                         obj.put("opBal", todayOpBal)
                         obj.put("sales", todaySales)
@@ -597,7 +687,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
                 pageRowsHtml.append(
                     String.format(
-                        Locale.getDefault(),
+                        Locale.US,
                         "<tr><td class='namecol'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td style='font-weight:bold;'>%s</td><td style='text-align:center;'>%s</td><td></td></tr>",
                         name, fmtVal(op), fmtVal(sal), fmtVal(inc), fmtVal(disc), fmtVal(cl), phone
                     )
@@ -606,7 +696,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
             pageRowsHtml.append(
                 String.format(
-                    Locale.getDefault(),
+                    Locale.US,
                     "<tr class='pagetotal'><td class='namecol'>PAGE %d TOTAL</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td></td></tr>",
                     (pageIdx + 1), fmtVal(pageOp), fmtVal(pageSales), fmtVal(pageInc), fmtVal(pageDisc), fmtVal(pageCl)
                 )
@@ -615,7 +705,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
             if (pageIdx == totalPages - 1) {
                 pageRowsHtml.append(
                     String.format(
-                        Locale.getDefault(),
+                        Locale.US,
                         "<tr class='grandtotal'><td class='namecol'>GRAND TOTAL</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td><td></td></tr>",
                         fmtVal(grandOp), fmtVal(grandSales), fmtVal(grandInc), fmtVal(grandDisc), fmtVal(grandCl)
                     )
