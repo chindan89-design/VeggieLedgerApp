@@ -150,6 +150,7 @@ class SalesActivity : AppCompatActivity() {
         val docId: String,
         val stockId: String,
         val billNo: String,
+        val dateStr: String,
         val billNumberInt: Int,
         val createdAtMs: Long,
         val label: String,
@@ -173,6 +174,7 @@ class SalesActivity : AppCompatActivity() {
     private val filteredSavedSales = ArrayList<SavedSaleRow>()
 
     private val customerNames = ArrayList<String>()
+    private val customerIdMap = HashMap<String, String>()
     private val customerPhoneMap = HashMap<String, String>()
     private val customerOutstandingMap = HashMap<String, Double>()
 
@@ -1561,6 +1563,7 @@ class SalesActivity : AppCompatActivity() {
             .get()
             .addOnSuccessListener { snap ->
                 customerNames.clear()
+                customerIdMap.clear()
                 customerPhoneMap.clear()
                 customerOutstandingMap.clear()
                 customerNames.add("Cash")
@@ -1569,6 +1572,7 @@ class SalesActivity : AppCompatActivity() {
                     val name = (doc.getString("name") ?: doc.getString("customerName") ?: "").trim()
                     if (name.isEmpty()) continue
                     if (!customerNames.contains(name)) customerNames.add(name)
+                    customerIdMap[name.lowercase(Locale.getDefault())] = doc.id
 
                     val phone = (
                         doc.getString("contact")
@@ -1723,7 +1727,7 @@ class SalesActivity : AppCompatActivity() {
             rate = etOnionRate.text.toString().trim().toDoubleOrNull() ?: 0.0
             bags = etOnionBags.text.toString().trim().toIntOrNull() ?: 0
             bagCharges = bags * bagChargeRate
-            baseAmt = (kgs * rate) + bagCharges
+            baseAmt = (k * r) + bagCharges
             qualityEnglish = "Standard"
         }
 
@@ -1911,6 +1915,72 @@ class SalesActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Automatically writes separate receipt documents to 'receipts' collection
+     * with exact payMode ("Cash" and/or "GPay / UPI") whenever Cash or GPay is entered in Sales!
+     */
+    private fun appendAutoReceiptsToBatch(
+        batch: WriteBatch,
+        dateStr: String,
+        billNo: String,
+        customerName: String,
+        cashPerson: String,
+        cashAmt: Double,
+        gpayAmt: Double
+    ) {
+        val custId = customerIdMap[customerName.trim().lowercase(Locale.getDefault())] ?: ""
+        val remarkNote = buildString {
+            append("Auto Receipt ($billNo)")
+            if (cashPerson.isNotEmpty()) append(" - $cashPerson")
+        }
+
+        if (cashAmt > 0.005) {
+            val cashRecRef = db.collection("receipts").document()
+            val cashRecData = hashMapOf<String, Any>(
+                "id" to cashRecRef.id,
+                "receiptNo" to "AUTO-$billNo-C",
+                "billNo" to billNo,
+                "date" to dateStr,
+                "customerId" to custId,
+                "customerName" to customerName,
+                "name" to customerName,
+                "cashPersonName" to cashPerson,
+                "amount" to cashAmt,
+                "discount" to 0.0,
+                "totalSettled" to cashAmt,
+                "payMode" to "Cash",
+                "paymentMode" to "Cash",
+                "remarks" to remarkNote,
+                "isAutoCashSaleReceipt" to true,
+                "timestamp" to System.currentTimeMillis()
+            )
+            batch.set(cashRecRef, cashRecData)
+        }
+
+        if (gpayAmt > 0.005) {
+            val gpayRecRef = db.collection("receipts").document()
+            val gpayRecData = hashMapOf<String, Any>(
+                "id" to gpayRecRef.id,
+                "receiptNo" to "AUTO-$billNo-G",
+                "billNo" to billNo,
+                "date" to dateStr,
+                "customerId" to custId,
+                "customerName" to customerName,
+                "name" to customerName,
+                "cashPersonName" to cashPerson,
+                "amount" to gpayAmt,
+                "discount" to 0.0,
+                "totalSettled" to gpayAmt,
+                "payMode" to "GPay / UPI",
+                "paymentMode" to "GPay / UPI",
+                "remarks" to remarkNote,
+                "isAutoCashSaleReceipt" to true,
+                "timestamp" to (System.currentTimeMillis() + 1)
+            )
+            batch.set(gpayRecRef, gpayRecData)
+        }
+    }
+
     private fun confirmAndSaveSale() {
         if (gridItems.isEmpty()) {
             addOrUpdateGridItem()
@@ -1978,6 +2048,17 @@ class SalesActivity : AppCompatActivity() {
             batch.set(docRef, record)
         }
 
+        // Automatically store in 'receipts' with exact Cash / GPay payment mode
+        appendAutoReceiptsToBatch(
+            batch = batch,
+            dateStr = selectedDateStr,
+            billNo = billNo,
+            customerName = customer,
+            cashPerson = cashPerson,
+            cashAmt = effectiveCash,
+            gpayAmt = gpayInput
+        )
+
         val groupedByBatch = snapshot.filter { it.stockId.isNotEmpty() }.groupBy { it.stockId }
         for ((bId, lines) in groupedByBatch) {
             val batchObj = allBatches.firstOrNull { it.id == bId } ?: continue
@@ -2005,7 +2086,7 @@ class SalesActivity : AppCompatActivity() {
         batch.commit()
             .addOnSuccessListener {
                 btnSaveSales.isEnabled = true
-                Toast.makeText(this, "Saved ${snapshot.size} sale item(s) for $customer", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Saved ${snapshot.size} sale item(s) & auto-receipt for $customer", Toast.LENGTH_SHORT).show()
                 showWhatsAppDialog(billNo, customer, cashPerson, snapshot, total, effectiveCash, gpayInput, creditInput)
             }
             .addOnFailureListener { e ->
@@ -2251,6 +2332,7 @@ class SalesActivity : AppCompatActivity() {
                 allSavedSales.clear()
                 for (doc in snap.documents) {
                     val bNo = (doc.getString("billNo") ?: "").trim()
+                    val dtStr = (doc.getString("date") ?: selectedDateStr).trim()
                     val bNum = bNo.filter { it.isDigit() }.toIntOrNull() ?: 0
                     val createdMs = doc.getLong("createdAt") ?: 0L
                     val cust = doc.getString("customerName") ?: doc.getString("name") ?: ""
@@ -2270,6 +2352,7 @@ class SalesActivity : AppCompatActivity() {
                             docId = doc.id,
                             stockId = sId,
                             billNo = bNo,
+                            dateStr = dtStr,
                             billNumberInt = bNum,
                             createdAtMs = createdMs,
                             label = lbl,
@@ -2331,6 +2414,40 @@ class SalesActivity : AppCompatActivity() {
         etEditCredit.setText(fmtPlain(s.credit))
     }
 
+    private fun syncAutoReceiptsForEditedSale(
+        billNo: String,
+        dateStr: String,
+        customerName: String,
+        newCash: Double,
+        newGpay: Double,
+        deleteOnly: Boolean
+    ) {
+        if (billNo.isEmpty()) return
+        db.collection("receipts")
+            .whereEqualTo("billNo", billNo)
+            .get()
+            .addOnSuccessListener { snap ->
+                val batch = db.batch()
+                for (doc in snap.documents) {
+                    if (doc.getBoolean("isAutoCashSaleReceipt") == true) {
+                        batch.delete(doc.reference)
+                    }
+                }
+                if (!deleteOnly) {
+                    appendAutoReceiptsToBatch(
+                        batch = batch,
+                        dateStr = dateStr,
+                        billNo = billNo,
+                        customerName = customerName,
+                        cashPerson = "",
+                        cashAmt = newCash,
+                        gpayAmt = newGpay
+                    )
+                }
+                batch.commit()
+            }
+    }
+
     private fun updateSavedSaleRecord() {
         val pos = spSavedSales.selectedItemPosition
         if (pos !in filteredSavedSales.indices) return
@@ -2347,6 +2464,12 @@ class SalesActivity : AppCompatActivity() {
         val cash = etEditCash.text.toString().trim().toDoubleOrNull() ?: 0.0
         val gpay = etEditGpay.text.toString().trim().toDoubleOrNull() ?: 0.0
         val credit = etEditCredit.text.toString().trim().toDoubleOrNull() ?: 0.0
+
+        val active = ArrayList<String>()
+        if (cash > 0.0) active.add("CASH")
+        if (gpay > 0.0) active.add("GPAY")
+        if (credit > 0.0) active.add("CREDIT")
+        val updatedTag = if (active.isEmpty()) "CASH" else active.joinToString("+")
 
         db.collection("sales").document(target.docId)
             .update(
@@ -2365,10 +2488,19 @@ class SalesActivity : AppCompatActivity() {
                     "grandTotal" to amt,
                     "cash" to cash,
                     "gpay" to gpay,
-                    "credit" to credit
+                    "credit" to credit,
+                    "paymentMode" to updatedTag
                 )
             )
             .addOnSuccessListener {
+                syncAutoReceiptsForEditedSale(
+                    billNo = target.billNo,
+                    dateStr = target.dateStr,
+                    customerName = cust,
+                    newCash = cash,
+                    newGpay = gpay,
+                    deleteOnly = false
+                )
                 Toast.makeText(this, "Updated ${target.label}", Toast.LENGTH_SHORT).show()
                 loadSavedSalesForEdit()
             }
@@ -2389,6 +2521,14 @@ class SalesActivity : AppCompatActivity() {
                 db.collection("sales").document(target.docId)
                     .delete()
                     .addOnSuccessListener {
+                        syncAutoReceiptsForEditedSale(
+                            billNo = target.billNo,
+                            dateStr = target.dateStr,
+                            customerName = target.customerName,
+                            newCash = 0.0,
+                            newGpay = 0.0,
+                            deleteOnly = true
+                        )
                         Toast.makeText(this, "Deleted sale record", Toast.LENGTH_SHORT).show()
                         loadSavedSalesForEdit()
                     }
