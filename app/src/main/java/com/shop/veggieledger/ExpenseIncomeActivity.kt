@@ -318,7 +318,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         card.addView(lblDesc)
         card.addView(etExpDesc)
 
-        // 5. Expenses Amount + Radio Buttons (Cash / Bank)
+        // 5. Expenses Amount + Radio Buttons (Cash / Bank) - Exclusive Selection with unique IDs
         val lblAmt = TextView(this)
         lblAmt.text = "5. Expenses Amount & Mode *"
         lblAmt.textSize = 12f
@@ -345,17 +345,21 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         rgExpMode.orientation = RadioGroup.HORIZONTAL
         rgExpMode.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
 
-        rbExpCash = RadioButton(this)
-        rbExpCash.text = "Cash"
-        rbExpCash.setTypeface(null, Typeface.BOLD)
-        rbExpCash.isChecked = true
+        rbExpCash = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Cash"
+            setTypeface(null, Typeface.BOLD)
+        }
 
-        rbExpBank = RadioButton(this)
-        rbExpBank.text = "Bank"
-        rbExpBank.setTypeface(null, Typeface.BOLD)
+        rbExpBank = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Bank"
+            setTypeface(null, Typeface.BOLD)
+        }
 
         rgExpMode.addView(rbExpCash)
         rgExpMode.addView(rbExpBank)
+        rgExpMode.check(rbExpCash.id)
 
         amtModeRow.addView(etExpAmount)
         amtModeRow.addView(rgExpMode)
@@ -543,7 +547,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         card.addView(lblDesc)
         card.addView(etIncDesc)
 
-        // 4. Income Amount + Radio Buttons (Cash / Bank)
+        // 4. Income Amount + Radio Buttons (Cash / Bank) - Exclusive Selection with unique IDs
         val lblAmt = TextView(this)
         lblAmt.text = "4. Income Amount & Mode *"
         lblAmt.textSize = 12f
@@ -570,17 +574,21 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         rgIncMode.orientation = RadioGroup.HORIZONTAL
         rgIncMode.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
 
-        rbIncCash = RadioButton(this)
-        rbIncCash.text = "Cash"
-        rbIncCash.setTypeface(null, Typeface.BOLD)
-        rbIncCash.isChecked = true
+        rbIncCash = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Cash"
+            setTypeface(null, Typeface.BOLD)
+        }
 
-        rbIncBank = RadioButton(this)
-        rbIncBank.text = "Bank"
-        rbIncBank.setTypeface(null, Typeface.BOLD)
+        rbIncBank = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "Bank"
+            setTypeface(null, Typeface.BOLD)
+        }
 
         rgIncMode.addView(rbIncCash)
         rgIncMode.addView(rbIncBank)
+        rgIncMode.check(rbIncCash.id)
 
         amtModeRow.addView(etIncAmount)
         amtModeRow.addView(rgIncMode)
@@ -669,7 +677,6 @@ class ExpenseIncomeActivity : AppCompatActivity() {
             val savedInc = LinkedHashSet<String>()
 
             for (doc in snap) {
-                // Only load items explicitly created by the user
                 val isUserCreated = doc.getBoolean("userAdded") ?: false
                 if (!isUserCreated) continue
 
@@ -773,7 +780,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
             return
         }
 
-        val payMode = if (rbExpBank.isChecked) "Bank" else "Cash"
+        val payMode = if (rgExpMode.checkedRadioButtonId == rbExpBank.id) "Bank" else "Cash"
         btnExpSave.isEnabled = false
 
         val docId = if (editingExpId.isNotEmpty()) editingExpId else db.collection("expenses").document().id
@@ -806,7 +813,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         spExpItem.setSelection(0, false)
         etExpDesc.setText("")
         etExpAmount.setText("")
-        rbExpCash.isChecked = true
+        rgExpMode.check(rbExpCash.id)
         btnExpSave.text = "SAVE"
         btnExpSave.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#C62828"))
         btnExpSave.isEnabled = true
@@ -914,7 +921,11 @@ class ExpenseIncomeActivity : AppCompatActivity() {
 
                 etExpDesc.setText(desc)
                 etExpAmount.setText(String.format(Locale.getDefault(), "%.2f", amt))
-                if (mode.equals("Bank", ignoreCase = true)) rbExpBank.isChecked = true else rbExpCash.isChecked = true
+                if (mode.equals("Bank", ignoreCase = true)) {
+                    rgExpMode.check(rbExpBank.id)
+                } else {
+                    rgExpMode.check(rbExpCash.id)
+                }
 
                 btnExpSave.text = "UPDATE"
                 btnExpSave.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E65100"))
@@ -973,7 +984,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
             return
         }
 
-        val payMode = if (rbIncBank.isChecked) "Bank" else "Cash"
+        val payMode = if (rgIncMode.checkedRadioButtonId == rbIncBank.id) "Bank" else "Cash"
         btnIncSave.isEnabled = false
 
         val docId = if (editingIncId.isNotEmpty()) editingIncId else db.collection("expenses").document().id
@@ -1006,7 +1017,7 @@ class ExpenseIncomeActivity : AppCompatActivity() {
         spIncItem.setSelection(0, false)
         etIncDesc.setText("")
         etIncAmount.setText("")
-        rbIncCash.isChecked = true
+        rgIncMode.check(rbIncCash.id)
         btnIncSave.text = "SAVE"
         btnIncSave.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1B5E20"))
         btnIncSave.isEnabled = true
@@ -1106,7 +1117,11 @@ class ExpenseIncomeActivity : AppCompatActivity() {
 
                 etIncDesc.setText(desc)
                 etIncAmount.setText(String.format(Locale.getDefault(), "%.2f", amt))
-                if (mode.equals("Bank", ignoreCase = true)) rbIncBank.isChecked = true else rbIncCash.isChecked = true
+                if (mode.equals("Bank", ignoreCase = true)) {
+                    rgIncMode.check(rbIncBank.id)
+                } else {
+                    rgIncMode.check(rbIncCash.id)
+                }
 
                 btnIncSave.text = "UPDATE"
                 btnIncSave.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E65100"))
