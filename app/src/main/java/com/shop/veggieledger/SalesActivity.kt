@@ -54,15 +54,12 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etSalesDate: EditText
     private lateinit var etBillNo: EditText
 
-    // Row 2: Select Item | Customer Name (+ Cash Person Name with Skip & OK)
+    // Row 2: Select Item | Customer Name (+ AutoComplete Unique Cash Person Name)
     private lateinit var spItem: Spinner
     private lateinit var actvCustomer: AutoCompleteTextView
     private lateinit var tvCustomerOutstanding: TextView
     private lateinit var llCashPersonBox: LinearLayout
-    private lateinit var etCashPersonName: EditText
-    private lateinit var btnPersonSkip: Button
-    private lateinit var btnPersonOk: Button
-    private lateinit var tvPersonStatus: TextView
+    private lateinit var actvCashPersonName: AutoCompleteTextView
 
     // Row 3: Stock ID (Full Row)
     private lateinit var spStockBatch: Spinner
@@ -178,6 +175,9 @@ class SalesActivity : AppCompatActivity() {
     private val customerIdMap = HashMap<String, String>()
     private val customerPhoneMap = HashMap<String, String>()
     private val customerOutstandingMap = HashMap<String, Double>()
+
+    // Unique previously saved cashPersonName values (never added to customer ledger)
+    private val uniqueCashPersonNames = ArrayList<String>()
 
     private val itemOptions = listOf("COCONUT", "Onion", "Tomato", "Potato")
 
@@ -723,7 +723,7 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME (+ Cash Person Name with Skip & OK)
+        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME (+ Unique AutoComplete Cash Person Name without Skip/OK)
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
@@ -823,79 +823,43 @@ class SalesActivity : AppCompatActivity() {
             }
         }
         llCashPersonBox.addView(TextView(this).apply {
-            text = "Person Name (Cash)"
+            text = "நபர் பெயர் (Cash Person Name)"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(headerDarkBlue)
             setPadding(0, 0, 0, dp(3))
         })
-        etCashPersonName = EditText(this).apply {
-            hint = "Enter person name"
+
+        actvCashPersonName = AutoCompleteTextView(this).apply {
+            hint = "தமிழ் பெயர் டைப் / தேர்வு செய்க"
+            threshold = 1
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
             setHintTextColor(inkMuted)
             background = roundBg(cardWhite, 8, borderGray, 1)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            minHeight = dp(36)
-        }
-        val personBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            minHeight = dp(38)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(5)
-            }
-        }
-        btnPersonSkip = Button(this).apply {
-            text = "Skip"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(inkDark)
-            background = roundBg(cardWhite, 7, borderGray, 1)
-            minHeight = dp(32)
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(3)
-            }
+            )
             setOnClickListener {
-                etCashPersonName.setText("")
-                tvPersonStatus.text = "Person Name: Skipped"
+                if (uniqueCashPersonNames.isNotEmpty()) showDropDown()
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && uniqueCashPersonNames.isNotEmpty()) {
+                    showDropDown()
+                }
+            }
+            setOnItemClickListener { parent, _, position, _ ->
+                val chosenPerson = parent.getItemAtPosition(position)?.toString() ?: ""
+                setText(chosenPerson)
+                setSelection(chosenPerson.length)
             }
         }
-        btnPersonOk = Button(this).apply {
-            text = "OK"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = roundBg(headerBlue, 7)
-            minHeight = dp(32)
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(3)
-            }
-            setOnClickListener {
-                val pName = etCashPersonName.text.toString().trim()
-                tvPersonStatus.text = if (pName.isEmpty()) "Person Name: Empty (OK)" else "Person Name: $pName ✓"
-                Toast.makeText(this@SalesActivity, if (pName.isEmpty()) "Confirmed without person name" else "Person: $pName", Toast.LENGTH_SHORT).show()
-            }
-        }
-        personBtnRow.addView(btnPersonSkip)
-        personBtnRow.addView(btnPersonOk)
-
-        tvPersonStatus = TextView(this).apply {
-            text = ""
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(headerBlue)
-            setPadding(2, dp(3), 0, 0)
-        }
-
-        llCashPersonBox.addView(etCashPersonName)
-        llCashPersonBox.addView(personBtnRow)
-        llCashPersonBox.addView(tvPersonStatus)
+        llCashPersonBox.addView(actvCashPersonName)
 
         custColumn.addView(custInputRow)
         custColumn.addView(tvCustomerOutstanding)
@@ -1566,9 +1530,16 @@ class SalesActivity : AppCompatActivity() {
             llCashPersonBox.visibility = View.VISIBLE
         } else {
             llCashPersonBox.visibility = View.GONE
-            etCashPersonName.setText("")
-            tvPersonStatus.text = ""
+            actvCashPersonName.setText("")
         }
+    }
+
+    private fun refreshCashPersonAdapter() {
+        if (!::actvCashPersonName.isInitialized) return
+        val sortedPersons = uniqueCashPersonNames.sortedWith(String.CASE_INSENSITIVE_ORDER)
+        actvCashPersonName.setAdapter(
+            ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, sortedPersons)
+        )
     }
 
     private fun showCustomerPopupDialog() {
@@ -1702,6 +1673,18 @@ class SalesActivity : AppCompatActivity() {
                     customerOutstandingMap.clear()
                     customerNames.add("Cash")
 
+                    val seenPersonKeys = HashSet<String>()
+                    uniqueCashPersonNames.clear()
+
+                    fun addUniquePerson(rawPerson: String) {
+                        val cleaned = rawPerson.trim().replace("\\s+".toRegex(), " ")
+                        if (cleaned.isEmpty() || cleaned.equals("null", true) || cleaned == "-" || cleaned.equals("Cash", true)) return
+                        val pKey = cleaned.lowercase(Locale.getDefault())
+                        if (seenPersonKeys.add(pKey)) {
+                            uniqueCashPersonNames.add(cleaned)
+                        }
+                    }
+
                     val idToNameKey = HashMap<String, String>()
                     val opBalMap = HashMap<String, Double>()
                     val salesTotalMap = HashMap<String, Double>()
@@ -1735,6 +1718,8 @@ class SalesActivity : AppCompatActivity() {
                     }
 
                     for (doc in recSnap.documents) {
+                        addUniquePerson(doc.getString("cashPersonName") ?: doc.getString("personName") ?: "")
+
                         val linkedBill = (doc.getString("billNo") ?: doc.getString("saleId") ?: "").trim().lowercase(Locale.getDefault())
                         if (linkedBill.isNotEmpty()) receiptLinkedRefs.add(linkedBill)
 
@@ -1761,6 +1746,9 @@ class SalesActivity : AppCompatActivity() {
                     }
 
                     for (doc in salesSnap.documents) {
+                        // Extract unique cashPersonName values for AutoComplete suggestions (NOT added to customerNames)
+                        addUniquePerson(doc.getString("cashPersonName") ?: doc.getString("personName") ?: "")
+
                         val cId = (doc.getString("customerId") ?: "").trim()
                         val rawName = (doc.getString("customerName") ?: doc.getString("name") ?: doc.getString("partyName") ?: "").trim()
                         val key = idToNameKey[cId] ?: normKey(rawName)
@@ -1815,6 +1803,7 @@ class SalesActivity : AppCompatActivity() {
                     actvCustomer.setAdapter(
                         ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, customerNames)
                     )
+                    refreshCashPersonAdapter()
                     updateCustomerOutstanding(actvCustomer.text.toString())
                 }
             }
@@ -2016,7 +2005,19 @@ class SalesActivity : AppCompatActivity() {
         }
 
         val billNo = etBillNo.text.toString().trim()
-        val cashPerson = etCashPersonName.text.toString().trim()
+        val cashPerson = if (customer.equals("Cash", true)) {
+            actvCashPersonName.text.toString().trim().replace("\\s+".toRegex(), " ")
+        } else {
+            ""
+        }
+
+        // Remember new unique cashPersonName immediately in memory for future bills
+        if (cashPerson.isNotEmpty() &&
+            !uniqueCashPersonNames.any { it.equals(cashPerson, ignoreCase = true) }
+        ) {
+            uniqueCashPersonNames.add(cashPerson)
+            refreshCashPersonAdapter()
+        }
 
         val batch: WriteBatch = db.batch()
         val docRef = db.collection("sales").document()
@@ -2136,7 +2137,7 @@ class SalesActivity : AppCompatActivity() {
         val gpay = etGpayAmt.text.toString().trim().toDoubleOrNull() ?: 0.0
         val credit = if (customer.equals("Cash", true)) 0.0 else (etCreditAmt.text.toString().trim().toDoubleOrNull() ?: 0.0)
         val billNo = etBillNo.text.toString().trim().ifEmpty { "SAL-NEW" }
-        val cashPerson = etCashPersonName.text.toString().trim()
+        val cashPerson = actvCashPersonName.text.toString().trim()
 
         if (forceShare) {
             shareBillJpgToWhatsApp(billNo, customer, cashPerson, listOf(line), total, cash, gpay, credit)
@@ -2548,8 +2549,7 @@ class SalesActivity : AppCompatActivity() {
     private fun resetPage() {
         actvCustomer.setText("")
         tvCustomerOutstanding.text = "✓ Out: Rs. 0.00"
-        etCashPersonName.setText("")
-        tvPersonStatus.text = ""
+        actvCashPersonName.setText("")
 
         isSyncingInputs = true
         etCocoKgs.setText("")
