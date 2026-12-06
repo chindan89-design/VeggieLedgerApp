@@ -8,10 +8,8 @@ import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.view.Gravity
-import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -39,6 +37,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
     private lateinit var etAsOnDate: EditText
     private lateinit var spCustomerFilter: Spinner
+    private lateinit var btnSubmitFilter: Button
     private lateinit var tvLeftCustName: TextView
     private lateinit var tvRightDate: TextView
     private lateinit var tableLayout: TableLayout
@@ -58,7 +57,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         selectedDateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(cal.time)
 
         buildA4ScreenUi(cal)
-        loadOutstandingData()
+        preloadCustomerDropdownOnly()
     }
 
     private fun fmtVal(value: Double): String {
@@ -132,7 +131,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                 cal.set(y, m, d)
                 selectedDateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(cal.time)
                 etAsOnDate.setText(selectedDateStr)
-                loadOutstandingData()
             }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
         }
         dateCol.addView(lblDate)
@@ -154,19 +152,39 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         filterRow.addView(custCol)
         controlCard.addView(filterRow)
 
-        val btnPrintA4 = Button(this)
-        btnPrintA4.text = "PRINT / SAVE A4 PDF SHEET"
-        btnPrintA4.setBackgroundColor(Color.parseColor("#1B5E20"))
-        btnPrintA4.setTextColor(Color.WHITE)
-        btnPrintA4.setTypeface(null, Typeface.BOLD)
-        val btnLp = LinearLayout.LayoutParams(
+        val actionBtnRow = LinearLayout(this)
+        actionBtnRow.orientation = LinearLayout.HORIZONTAL
+        actionBtnRow.weightSum = 2f
+        val actLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        btnLp.setMargins(0, 12, 0, 0)
-        btnPrintA4.layoutParams = btnLp
+        actLp.setMargins(0, 12, 0, 0)
+        actionBtnRow.layoutParams = actLp
+
+        btnSubmitFilter = Button(this)
+        btnSubmitFilter.text = "SUBMIT"
+        btnSubmitFilter.setBackgroundColor(Color.parseColor("#1E40AF"))
+        btnSubmitFilter.setTextColor(Color.WHITE)
+        btnSubmitFilter.setTypeface(null, Typeface.BOLD)
+        val subLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        subLp.setMargins(0, 0, 6, 0)
+        btnSubmitFilter.layoutParams = subLp
+        btnSubmitFilter.setOnClickListener { loadOutstandingData() }
+
+        val btnPrintA4 = Button(this)
+        btnPrintA4.text = "PRINT / SAVE A4 PDF"
+        btnPrintA4.setBackgroundColor(Color.parseColor("#1B5E20"))
+        btnPrintA4.setTextColor(Color.WHITE)
+        btnPrintA4.setTypeface(null, Typeface.BOLD)
+        val prtLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        prtLp.setMargins(6, 0, 0, 0)
+        btnPrintA4.layoutParams = prtLp
         btnPrintA4.setOnClickListener { generateAndPrintA4Pdf() }
-        controlCard.addView(btnPrintA4)
+
+        actionBtnRow.addView(btnSubmitFilter)
+        actionBtnRow.addView(btnPrintA4)
+        controlCard.addView(actionBtnRow)
 
         mainCol.addView(controlCard)
 
@@ -237,6 +255,24 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         setContentView(rootScroll)
     }
 
+    private fun preloadCustomerDropdownOnly() {
+        db.collection("customers").get().addOnSuccessListener { snap ->
+            val names = LinkedHashSet<String>()
+            names.add("ALL CUSTOMERS")
+            names.add("Cash")
+            val sorted = snap.documents
+                .mapNotNull { safeString(it, "name", "customerName").takeIf { n -> n.isNotEmpty() } }
+                .sortedBy { it.lowercase(Locale.getDefault()) }
+            names.addAll(sorted)
+
+            customerNames.clear()
+            customerNames.addAll(names)
+            val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, customerNames)
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            spCustomerFilter.adapter = adapter
+        }
+    }
+
     private fun extractYmdInt(doc: DocumentSnapshot): Int {
         val rawDate = doc.get("date") ?: doc.get("salesDate") ?: doc.get("billDate")
         if (rawDate is Number) {
@@ -289,9 +325,16 @@ class CustomerOutstandingActivity : AppCompatActivity() {
         }
     }
 
+    private fun isAutoSaleReceipt(doc: DocumentSnapshot): Boolean {
+        if (doc.getBoolean("isAutoCashSaleReceipt") == true) return true
+        val recNo = safeString(doc, "receiptNo").uppercase(Locale.getDefault())
+        return recNo.startsWith("AUTO-")
+    }
+
     private fun loadOutstandingData() {
         tvRightDate.text = "DATE: $selectedDateStr"
         val targetYmd = dateToYmdInt(selectedDateStr)
+        btnSubmitFilter.isEnabled = false
 
         db.collection("customers").get().addOnSuccessListener { custSnap ->
             db.collection("sales").get().addOnSuccessListener { salesSnap ->
@@ -318,7 +361,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         canonicalOpBal[cKey] = safeDouble(doc, "opbal", "openingBalance", "opBal")
                     }
 
-                    // Includes "Cash" as well as all named customers
                     fun resolveCanonicalKey(docIdRaw: String, nameRaw: String): String {
                         val effectiveName = nameRaw.trim().ifEmpty { "Cash" }
                         val nName = normName(effectiveName)
@@ -349,7 +391,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
                     val receiptLinkedRefs = HashSet<String>()
 
-                    // 1. Process Receipts
+                    // 1. Process Receipts (Skip auto-generated bill receipts so bill-level cash/gpay isn't counted twice)
                     for (doc in recSnap.documents) {
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
@@ -369,6 +411,8 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                             }
                         }
 
+                        if (isAutoSaleReceipt(doc)) continue
+
                         val cKey = resolveCanonicalKey(
                             safeString(doc, "customerId"),
                             safeString(doc, "customerName", "name", "partyName")
@@ -387,7 +431,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 2. Process Sales (Including Cash Sales & Split Cash/GPay)
+                    // 2. Process Sales (Accurately separates Credit vs immediate Cash/GPay paid on the bill)
                     for (doc in salesSnap.documents) {
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
@@ -408,9 +452,9 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         val explicitCredit = safeDouble(doc, "credit", "creditAmt", "creditAmount", "balanceAmount")
                         val pMode = safeString(doc, "paymentMode", "payMode", "paymentTag")
 
-                        val unlinkedPaidOnBill = when {
+                        val paidOnBill = when {
                             alreadyInReceipts -> 0.0
-                            explicitCash > 0.0 || explicitGpay > 0.0 -> explicitCash + explicitGpay
+                            explicitCash > 0.0 || explicitGpay > 0.0 -> (explicitCash + explicitGpay).coerceAtMost(tot)
                             explicitCredit > 0.0 -> (tot - explicitCredit).coerceAtLeast(0.0)
                             pMode.equals("Credit", ignoreCase = true) -> 0.0
                             else -> tot
@@ -418,13 +462,13 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
                         if (docYmd < targetYmd) {
                             prevSalesMap[cKey] = (prevSalesMap[cKey] ?: 0.0) + tot
-                            if (unlinkedPaidOnBill > 0.0) {
-                                prevIncomeMap[cKey] = (prevIncomeMap[cKey] ?: 0.0) + unlinkedPaidOnBill
+                            if (paidOnBill > 0.0) {
+                                prevIncomeMap[cKey] = (prevIncomeMap[cKey] ?: 0.0) + paidOnBill
                             }
                         } else {
                             todaySalesMap[cKey] = (todaySalesMap[cKey] ?: 0.0) + tot
-                            if (unlinkedPaidOnBill > 0.0) {
-                                todayIncomeMap[cKey] = (todayIncomeMap[cKey] ?: 0.0) + unlinkedPaidOnBill
+                            if (paidOnBill > 0.0) {
+                                todayIncomeMap[cKey] = (todayIncomeMap[cKey] ?: 0.0) + paidOnBill
                             }
                         }
                     }
@@ -475,16 +519,13 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                     val selIdx = customerNames.indexOf(prevSelection)
                     if (selIdx >= 0) spCustomerFilter.setSelection(selIdx)
 
-                    spCustomerFilter.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                            renderTableForSelection()
-                        }
-                        override fun onNothingSelected(parent: AdapterView<*>?) {}
-                    }
-
+                    btnSubmitFilter.isEnabled = true
                     renderTableForSelection()
                 }
             }
+        }.addOnFailureListener {
+            btnSubmitFilter.isEnabled = true
+            Toast.makeText(this, "Error loading data", Toast.LENGTH_SHORT).show()
         }
     }
 
