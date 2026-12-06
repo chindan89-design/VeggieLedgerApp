@@ -19,7 +19,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -54,6 +53,7 @@ class SalesReceiptActivity : AppCompatActivity() {
     private lateinit var layoutEditRecPanel: LinearLayout
     private lateinit var etEditRecFilterDate: EditText
     private lateinit var spEditRecFilterCustomer: Spinner
+    private lateinit var btnEditRecSubmit: Button
     private lateinit var llMatchingRecList: LinearLayout
 
     // Form Fields
@@ -95,7 +95,7 @@ class SalesReceiptActivity : AppCompatActivity() {
 
     private val modes = arrayListOf("Cash", "GPay / UPI", "Bank Transfer", "Cheque")
 
-    // Theme Colors matching the reference Green Receipt UI
+    // Theme Colors
     private val greenDark = Color.parseColor("#0B5D1E")
     private val greenPrimary = Color.parseColor("#15803D")
     private val greenBright = Color.parseColor("#16A34A")
@@ -164,19 +164,11 @@ class SalesReceiptActivity : AppCompatActivity() {
                     editCal.set(y, m, d)
                     editFilterDateStr = sdf.format(editCal.time)
                     etEditRecFilterDate.setText(editFilterDateStr)
-                    loadReceiptsForEditFilter()
                 },
                 editCal.get(Calendar.YEAR),
                 editCal.get(Calendar.MONTH),
                 editCal.get(Calendar.DAY_OF_MONTH)
             ).show()
-        }
-
-        spEditRecFilterCustomer.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
-                if (isEditMode) loadReceiptsForEditFilter()
-            }
-            override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
 
         val modeAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, modes)
@@ -321,7 +313,7 @@ class SalesReceiptActivity : AppCompatActivity() {
             setBackgroundColor(pageBg)
         }
 
-        // 1. TOP GREEN HEADER BAR (Matching Screenshot)
+        // 1. TOP GREEN HEADER BAR
         val topHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -419,7 +411,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         scroll.addView(body)
         outerRoot.addView(scroll)
 
-        // 2. SECTION PILL BANNER: 📊 SALES RECEIPT (BILL-WISE)
+        // 2. SECTION PILL BANNER
         val bannerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -495,7 +487,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         modeRow.addView(btnModeEditRec)
         body.addView(modeRow)
 
-        // 4. EDIT / DELETE RECEIPT FILTER PANEL (Visible only in Edit Mode)
+        // 4. EDIT / DELETE RECEIPT FILTER PANEL (Requires explicit SUBMIT click)
         layoutEditRecPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -509,8 +501,8 @@ class SalesReceiptActivity : AppCompatActivity() {
             }
         }
         layoutEditRecPanel.addView(TextView(this).apply {
-            text = "🔍  Filter Saved Receipts (Latest First)"
-            textSize = 12.5f
+            text = "🔍  Filter Saved Receipts (Select Date & Customer, then tap SUBMIT)"
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(orangeEdit)
             setPadding(0, 0, 0, dp(6))
@@ -547,6 +539,23 @@ class SalesReceiptActivity : AppCompatActivity() {
         editFilterRow.addView(etEditRecFilterDate)
         editFilterRow.addView(spEditRecFilterCustomer)
         layoutEditRecPanel.addView(editFilterRow)
+
+        btnEditRecSubmit = Button(this).apply {
+            text = "SUBMIT"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundBg(orangeEdit, 10)
+            minHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            setOnClickListener { loadReceiptsForEditFilter() }
+        }
+        layoutEditRecPanel.addView(btnEditRecSubmit)
 
         llMatchingRecList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -796,7 +805,6 @@ class SalesReceiptActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
         }
 
-        // Table Header Row
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(greenPrimary)
@@ -858,9 +866,9 @@ class SalesReceiptActivity : AppCompatActivity() {
             }
         )
 
-        // 12. PILL ACTION BUTTONS (SAVE RECEIPT & SEND JPG WHATSAPP)
+        // 12. PILL ACTION BUTTONS
         btnSaveReceipt = Button(this).apply {
-            text = "💾   SAVE RECEIPT & UPDATE BILLS"
+            text = "💾   SUBMIT & SAVE RECEIPT"
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -1369,7 +1377,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         btnModeEditRec.setTextColor(greenDark)
 
         tvRecHeader.text = "📊  SALES RECEIPT (BILL-WISE)"
-        btnSaveReceipt.text = "💾   SAVE RECEIPT & UPDATE BILLS"
+        btnSaveReceipt.text = "💾   SUBMIT & SAVE RECEIPT"
         btnSaveReceipt.background = pillGradientBg(greenDark, greenPrimary, 26)
         resetForm()
     }
@@ -1379,6 +1387,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         editingReceiptDocId = ""
         clearJsonArray(oldAllocationsJson)
         layoutEditRecPanel.visibility = View.VISIBLE
+        llMatchingRecList.removeAllViews()
 
         btnModeEditRec.background = pillGradientBg(orangeEdit, Color.parseColor("#EA580C"), 12)
         btnModeEditRec.setTextColor(Color.WHITE)
@@ -1390,12 +1399,12 @@ class SalesReceiptActivity : AppCompatActivity() {
         btnSaveReceipt.text = "✓   UPDATE RECEIPT & BILLS"
         btnSaveReceipt.background = pillGradientBg(orangeEdit, Color.parseColor("#EA580C"), 26)
         resetForm()
-        loadReceiptsForEditFilter()
     }
 
     private fun loadReceiptsForEditFilter() {
         val selectedFilterCust = spEditRecFilterCustomer.selectedItem?.toString() ?: "All Customers"
         llMatchingRecList.removeAllViews()
+        btnEditRecSubmit.isEnabled = false
 
         llMatchingRecList.addView(TextView(this).apply {
             text = "Loading receipts..."
@@ -1407,6 +1416,7 @@ class SalesReceiptActivity : AppCompatActivity() {
             .whereEqualTo("date", editFilterDateStr)
             .get()
             .addOnSuccessListener { snap ->
+                btnEditRecSubmit.isEnabled = true
                 llMatchingRecList.removeAllViews()
 
                 val sortedDocs = snap.documents.sortedWith(
@@ -1501,6 +1511,7 @@ class SalesReceiptActivity : AppCompatActivity() {
                 }
             }
             .addOnFailureListener {
+                btnEditRecSubmit.isEnabled = true
                 llMatchingRecList.removeAllViews()
                 Toast.makeText(this, "Error loading receipts", Toast.LENGTH_SHORT).show()
             }
@@ -1729,18 +1740,25 @@ class SalesReceiptActivity : AppCompatActivity() {
                     val docCustName = (doc.getString("customerName") ?: doc.getString("name") ?: "").trim()
                     if (docCustId != custId && !docCustName.equals(custName, ignoreCase = true)) continue
 
-                    val pMode = (doc.getString("payMode") ?: doc.getString("paymentMode") ?: "Credit").trim()
-                    val creditAmt = safeNum(doc, "credit", "creditAmt", "balanceAmount")
-                    if (!pMode.equals("Credit", ignoreCase = true) && creditAmt <= 0.01) continue
-
                     val total = safeNum(doc, "grandTotal", "amount")
+                    val directCash = safeNum(doc, "cash", "cashAmt")
+                    val directGpay = safeNum(doc, "gpay", "gpayAmt")
+                    val creditAmt = safeNum(doc, "credit", "creditAmt")
+                    val pMode = (doc.getString("payMode") ?: doc.getString("paymentMode") ?: "Credit").trim()
+
+                    val billCreditPortion = when {
+                        creditAmt > 0.01 -> creditAmt
+                        directCash > 0.01 || directGpay > 0.01 -> (total - (directCash + directGpay)).coerceAtLeast(0.0)
+                        pMode.equals("Credit", ignoreCase = true) -> total
+                        else -> 0.0
+                    }
+                    if (billCreditPortion <= 0.01) continue
+
                     val paid = safeNum(doc, "paidAmount")
                     val bal = if (doc.contains("balanceAmount")) {
-                        safeNum(doc, "balanceAmount")
-                    } else if (creditAmt > 0.01) {
-                        (creditAmt - paid).coerceAtLeast(0.0)
+                        safeNum(doc, "balanceAmount").coerceAtMost(billCreditPortion)
                     } else {
-                        (total - paid).coerceAtLeast(0.0)
+                        (billCreditPortion - paid).coerceAtLeast(0.0)
                     }
 
                     if (bal > 0.01) {
@@ -1750,7 +1768,7 @@ class SalesReceiptActivity : AppCompatActivity() {
                                 docId = doc.id,
                                 billNo = doc.getString("billNo") ?: doc.id,
                                 date = doc.getString("date") ?: "-",
-                                totalAmount = total,
+                                totalAmount = billCreditPortion,
                                 alreadyPaid = paid,
                                 pendingAmount = bal,
                                 timestamp = doc.getLong("timestamp") ?: doc.getLong("createdAt") ?: 0L
@@ -1898,10 +1916,11 @@ class SalesReceiptActivity : AppCompatActivity() {
             var maxNum = 0
             for (d in snap.documents) {
                 val rNo = d.getString("receiptNo") ?: ""
+                if (rNo.startsWith("AUTO-", ignoreCase = true)) continue
                 val n = rNo.filter { it.isDigit() }.toIntOrNull()
                 if (n != null && n > maxNum) maxNum = n
             }
-            val nextNo = maxOf(snap.size() + 1, maxNum + 1)
+            val nextNo = maxNum + 1
             etRecNo.setText(String.format(Locale.US, "REC-%03d", nextNo))
         }
     }
