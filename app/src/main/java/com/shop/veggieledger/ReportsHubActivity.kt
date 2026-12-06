@@ -7,7 +7,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -35,6 +34,7 @@ class ReportsHubActivity : AppCompatActivity() {
     private lateinit var etToDate: EditText
     private lateinit var tvPartyLabel: TextView
     private lateinit var spParty: Spinner
+    private lateinit var btnSubmitReport: Button
 
     // Summary Views
     private lateinit var tvSummaryOpening: TextView
@@ -117,7 +117,7 @@ class ReportsHubActivity : AppCompatActivity() {
 
         buildUi(displayHeading)
         initDefaultDates()
-        loadReportData()
+        loadPartyDropdownOnly()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -171,18 +171,27 @@ class ReportsHubActivity : AppCompatActivity() {
         return ""
     }
 
+    private fun isAutoSaleReceipt(doc: DocumentSnapshot): Boolean {
+        if (doc.getBoolean("isAutoCashSaleReceipt") == true) return true
+        val recNo = safeString(doc, "receiptNo").uppercase(Locale.getDefault())
+        return recNo.startsWith("AUTO-")
+    }
+
     private fun parseFlexibleDate(doc: DocumentSnapshot): Pair<String, Long> {
         val rawDate = doc.get("date") ?: doc.get("purchaseDate") ?: doc.get("salesDate") ?: doc.get("billDate")
         if (rawDate is Number) {
             val num = rawDate.toLong()
             if (num in 30000..70000) {
-                val ms = (num - 25569L) * 86400000L
-                val d = Date(ms)
-                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+                val baseCal = Calendar.getInstance().apply {
+                    clear()
+                    set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                    add(Calendar.DAY_OF_YEAR, num.toInt())
+                }
+                val ms = baseCal.timeInMillis
+                return Pair(dateSdf.format(Date(ms)), normalizeStartOfDay(ms))
             } else if (num > 1000000000L) {
                 val ms = if (num < 100000000000L) num * 1000L else num
-                val d = Date(ms)
-                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+                return Pair(dateSdf.format(Date(ms)), normalizeStartOfDay(ms))
             }
         }
 
@@ -190,9 +199,13 @@ class ReportsHubActivity : AppCompatActivity() {
         if (str.isNotEmpty()) {
             val numVal = str.toLongOrNull()
             if (numVal != null && numVal in 30000..70000) {
-                val ms = (numVal - 25569L) * 86400000L
-                val d = Date(ms)
-                return Pair(dateSdf.format(d), normalizeStartOfDay(ms))
+                val baseCal = Calendar.getInstance().apply {
+                    clear()
+                    set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                    add(Calendar.DAY_OF_YEAR, numVal.toInt())
+                }
+                val ms = baseCal.timeInMillis
+                return Pair(dateSdf.format(Date(ms)), normalizeStartOfDay(ms))
             }
             val patterns = listOf("dd-MM-yyyy", "dd-MM-yy", "dd/MM/yyyy", "dd/MM/yy", "yyyy-MM-dd")
             for (p in patterns) {
@@ -287,9 +300,9 @@ class ReportsHubActivity : AppCompatActivity() {
 
         tvReportSubTitle = TextView(this).apply {
             text = if (activeReportType == "PURCHASE_REPORT") {
-                "THIRUVENI COCONUTS • Date • Supplier • Item • Nos/Bags • Qty • Kudumi • Keethu • Net Kgs • Rate • Amount"
+                "THIRUVENI COCONUTS • Select Date & Supplier, then tap SUBMIT"
             } else {
-                "THIRUVENI COCONUTS • Customer Ledger History (Sorted by Sales No)"
+                "THIRUVENI COCONUTS • Select Date & Customer, then tap SUBMIT"
             }
             textSize = 11f
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -298,7 +311,7 @@ class ReportsHubActivity : AppCompatActivity() {
         headerBanner.addView(tvReportSubTitle)
         root.addView(headerBanner)
 
-        // 2. FILTER CARD (FROM DATE | TO DATE | PARTY DROPDOWN)
+        // 2. FILTER CARD (FROM DATE | TO DATE | PARTY DROPDOWN | SUBMIT + ALL DATES)
         val filterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 14, borderGray, 1)
@@ -330,12 +343,13 @@ class ReportsHubActivity : AppCompatActivity() {
             background = roundBg(rowAltBg, 9, borderGray, 1)
             setPadding(dp(10), dp(9), dp(10), dp(9))
             setOnClickListener {
-                val c = Calendar.getInstance().apply { timeInMillis = fromDateMs }
+                val c = Calendar.getInstance().apply {
+                    timeInMillis = if (fromDateMs > 0L) fromDateMs else System.currentTimeMillis()
+                }
                 DatePickerDialog(this@ReportsHubActivity, { _, y, m, d ->
                     c.set(y, m, d)
                     fromDateMs = normalizeStartOfDay(c.timeInMillis)
                     setText(dateSdf.format(c.time))
-                    triggerRefreshSelectedParty()
                 }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
             }
         }
@@ -349,12 +363,13 @@ class ReportsHubActivity : AppCompatActivity() {
             background = roundBg(rowAltBg, 9, borderGray, 1)
             setPadding(dp(10), dp(9), dp(10), dp(9))
             setOnClickListener {
-                val c = Calendar.getInstance().apply { timeInMillis = toDateMs }
+                val c = Calendar.getInstance().apply {
+                    timeInMillis = if (toDateMs < Long.MAX_VALUE) toDateMs else System.currentTimeMillis()
+                }
                 DatePickerDialog(this@ReportsHubActivity, { _, y, m, d ->
                     c.set(y, m, d)
                     toDateMs = normalizeEndOfDay(c.timeInMillis)
                     setText(dateSdf.format(c.time))
-                    triggerRefreshSelectedParty()
                 }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
             }
         }
@@ -402,50 +417,57 @@ class ReportsHubActivity : AppCompatActivity() {
         }
         filterCard.addView(tvPartyLabel)
 
-        val partyActionRow = LinearLayout(this).apply {
+        spParty = Spinner(this).apply {
+            background = roundBg(rowAltBg, 9, borderGray, 1)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        filterCard.addView(spParty)
+
+        val actionButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        spParty = Spinner(this).apply {
-            background = roundBg(rowAltBg, 9, borderGray, 1)
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                marginEnd = dp(8)
+        btnSubmitReport = Button(this).apply {
+            text = "SUBMIT"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = roundBg(headerBlue, 9)
+            minHeight = dp(44)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                marginEnd = dp(6)
             }
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val selected = partyNames.getOrNull(position) ?: return
-                    if (activeReportType == "PURCHASE_REPORT") {
-                        renderPurchaseReport(selected)
-                    } else {
-                        renderCustomerLedgerStatement(selected)
-                    }
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
+            setOnClickListener { triggerRefreshSelectedParty() }
         }
-        partyActionRow.addView(spParty)
+        actionButtonsRow.addView(btnSubmitReport)
 
         val btnShowAllDates = Button(this).apply {
             text = "ALL DATES"
-            textSize = 11f
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = roundBg(Color.parseColor("#0F766E"), 9)
-            setPadding(dp(10), 0, dp(10), 0)
-            minHeight = dp(42)
+            minHeight = dp(44)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply {
+                marginStart = dp(6)
+            }
             setOnClickListener {
                 fromDateMs = 0L
                 toDateMs = Long.MAX_VALUE
                 etFromDate.setText("01-01-2020")
                 etToDate.setText(dateSdf.format(Date()))
-                triggerRefreshSelectedParty()
             }
         }
-        partyActionRow.addView(btnShowAllDates)
+        actionButtonsRow.addView(btnShowAllDates)
 
-        filterCard.addView(partyActionRow)
+        filterCard.addView(actionButtonsRow)
         root.addView(filterCard)
 
         // 3. SUMMARY STRIP
@@ -569,10 +591,6 @@ class ReportsHubActivity : AppCompatActivity() {
         })
     }
 
-    // =========================================================================
-    // PURCHASE REPORT HEADERS & ROWS:
-    // Date | Supplier Name | Item | Nos/Bags | Qty | Kudumi | Keethu | Net Kgs | Rate | Amount
-    // =========================================================================
     private fun buildPurchaseHeaderRow(): LinearLayout {
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -665,9 +683,6 @@ class ReportsHubActivity : AppCompatActivity() {
         return row
     }
 
-    // =========================================================================
-    // CUSTOMER STATEMENT HEADERS & ROWS
-    // =========================================================================
     private fun buildCustomerHeaderRow(): LinearLayout {
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -769,7 +784,7 @@ class ReportsHubActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadReportData() {
+    private fun loadPartyDropdownOnly() {
         partyNames.clear()
         partyOpeningBal.clear()
 
@@ -779,6 +794,14 @@ class ReportsHubActivity : AppCompatActivity() {
         } else {
             llGridHeaderContainer.addView(buildCustomerHeaderRow())
         }
+
+        llGridRowsContainer.removeAllViews()
+        llGridRowsContainer.addView(TextView(this).apply {
+            text = "Select Date & Party, then tap SUBMIT to view statement."
+            textSize = 13f
+            setTextColor(textMuted)
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+        })
 
         val allLabel = if (activeReportType == "PURCHASE_REPORT") "All Suppliers" else "All Customers"
         partyNames.add(allLabel)
@@ -795,7 +818,7 @@ class ReportsHubActivity : AppCompatActivity() {
                     if (!fetchedNames.any { it.equals(nm, ignoreCase = true) }) {
                         fetchedNames.add(nm)
                     }
-                    val opBal = safeDouble(doc, "openingBalance", "opbal", "opBal", "balance")
+                    val opBal = safeDouble(doc, "openingBalance", "opbal", "opBal")
                     partyOpeningBal[nm.lowercase(Locale.getDefault())] = opBal
                     allOpeningSum += opBal
                 }
@@ -806,11 +829,6 @@ class ReportsHubActivity : AppCompatActivity() {
             partyOpeningBal[allLabel.lowercase(Locale.getDefault())] = allOpeningSum
 
             spParty.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, partyNames)
-            if (activeReportType == "PURCHASE_REPORT") {
-                renderPurchaseReport(allLabel)
-            } else {
-                renderCustomerLedgerStatement(allLabel)
-            }
         }
     }
 
@@ -818,6 +836,7 @@ class ReportsHubActivity : AppCompatActivity() {
     // RENDER 1: DATE-WISE PURCHASE REPORT
     // =========================================================================
     private fun renderPurchaseReport(selectedSupplier: String) {
+        btnSubmitReport.isEnabled = false
         llGridRowsContainer.removeAllViews()
         llGridRowsContainer.addView(TextView(this).apply {
             text = "Loading purchase report..."
@@ -827,10 +846,11 @@ class ReportsHubActivity : AppCompatActivity() {
         })
 
         val isAll = selectedSupplier.equals("All Suppliers", ignoreCase = true)
-        val opBal = partyOpeningBal[selectedSupplier.lowercase(Locale.getDefault())] ?: 0.0
+        val masterOpBal = partyOpeningBal[selectedSupplier.lowercase(Locale.getDefault())] ?: 0.0
 
         db.collection("purchases").get().addOnSuccessListener { purSnap ->
             val rows = ArrayList<PurchaseGridRow>()
+            var priorPurchases = 0.0
 
             for (d in purSnap.documents) {
                 val sup = safeString(d, "supplierName", "name", "partyName")
@@ -838,7 +858,12 @@ class ReportsHubActivity : AppCompatActivity() {
                 if (!isAll && !sup.equals(selectedSupplier, ignoreCase = true)) continue
 
                 val (dtStr, dtMs) = parseFlexibleDate(d)
-                if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
+                val fullAmt = safeDouble(d, "grandTotal", "amount")
+                if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                    priorPurchases += fullAmt
+                    continue
+                }
+                if (dtMs > 0L && dtMs > toDateMs) continue
 
                 val billNo = safeString(d, "billNo", "slipNo", "purchaseNo")
                 val billInt = extractNumberInt(billNo)
@@ -930,16 +955,24 @@ class ReportsHubActivity : AppCompatActivity() {
             )
 
             db.collection("payments").get().addOnSuccessListener { paySnap ->
+                btnSubmitReport.isEnabled = true
                 var totalPaid = 0.0
+                var priorPaid = 0.0
+
                 for (pDoc in paySnap.documents) {
                     val sup = safeString(pDoc, "supplierName", "name", "partyName")
                     if (sup.isEmpty()) continue
                     if (!isAll && !sup.equals(selectedSupplier, ignoreCase = true)) continue
 
                     val (_, dtMs) = parseFlexibleDate(pDoc)
-                    if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
+                    val pAmt = safeDouble(pDoc, "totalSettled", "amount")
+                    if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                        priorPaid += pAmt
+                        continue
+                    }
+                    if (dtMs > 0L && dtMs > toDateMs) continue
 
-                    totalPaid += safeDouble(pDoc, "totalSettled", "amount")
+                    totalPaid += pAmt
                 }
 
                 llGridRowsContainer.removeAllViews()
@@ -982,8 +1015,9 @@ class ReportsHubActivity : AppCompatActivity() {
                     )
                 }
 
-                val closingPayable = (opBal + sumAmt - totalPaid).coerceAtLeast(0.0)
-                tvSummaryOpening.text = fmtMoney(opBal)
+                val effectiveOpening = (masterOpBal + priorPurchases - priorPaid).coerceAtLeast(0.0)
+                val closingPayable = (effectiveOpening + sumAmt - totalPaid).coerceAtLeast(0.0)
+                tvSummaryOpening.text = fmtMoney(effectiveOpening)
                 tvSummarySalesOrPur.text = fmtMoney(sumAmt)
                 tvSummaryReceivedOrPaid.text = fmtMoney(totalPaid)
                 tvSummaryClosing.text = fmtMoney(closingPayable)
@@ -992,9 +1026,10 @@ class ReportsHubActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // RENDER 2: CUSTOMER LEDGER STATEMENT (SORTED BY SALES NO)
+    // RENDER 2: CUSTOMER LEDGER STATEMENT (EXACT OPENING & CLOSING BALANCE)
     // =========================================================================
     private fun renderCustomerLedgerStatement(selectedParty: String) {
+        btnSubmitReport.isEnabled = false
         llGridRowsContainer.removeAllViews()
         llGridRowsContainer.addView(TextView(this).apply {
             text = "Loading statement records..."
@@ -1004,10 +1039,12 @@ class ReportsHubActivity : AppCompatActivity() {
         })
 
         val isAll = selectedParty.equals("All Customers", ignoreCase = true)
-        val opBal = partyOpeningBal[selectedParty.lowercase(Locale.getDefault())] ?: 0.0
+        val masterOpBal = partyOpeningBal[selectedParty.lowercase(Locale.getDefault())] ?: 0.0
 
         db.collection("sales").get().addOnSuccessListener { salSnap ->
             val rows = ArrayList<CustomerGridRow>()
+            var priorSales = 0.0
+            var priorBillPaid = 0.0
 
             for (d in salSnap.documents) {
                 val cust = safeString(d, "customerName", "name", "partyName")
@@ -1015,11 +1052,9 @@ class ReportsHubActivity : AppCompatActivity() {
                 if (!isAll && !cust.equals(selectedParty, ignoreCase = true)) continue
 
                 val (dtStr, dtMs) = parseFlexibleDate(d)
-                if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
-
                 val billNo = safeString(d, "billNo", "salesNo", "invoiceNo")
                 val billInt = extractNumberInt(billNo)
-                val qty = safeDouble(d, "kgs", "qty", "quantity", "netKgs")
+                val qty = safeDouble(d, "kgs", "qty", "quantity", "netKgs", "qtyKgs")
                 val rate = safeDouble(d, "rate", "price")
                 val amt = safeDouble(d, "amount", "grandTotal", "totalAmount")
 
@@ -1028,13 +1063,20 @@ class ReportsHubActivity : AppCompatActivity() {
                 var credit = safeDouble(d, "credit", "creditAmt", "creditAmount", "balance")
 
                 if (cash == 0.0 && gpay == 0.0 && credit == 0.0 && amt > 0.0) {
-                    val mode = safeString(d, "paymentMode", "paymentTag").uppercase(Locale.getDefault())
+                    val mode = safeString(d, "paymentMode", "payMode", "paymentTag").uppercase(Locale.getDefault())
                     when {
                         mode.contains("GPAY") || mode.contains("UPI") -> gpay = amt
                         mode.contains("CREDIT") -> credit = amt
                         else -> cash = amt
                     }
                 }
+
+                if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                    priorSales += amt
+                    priorBillPaid += (cash + gpay)
+                    continue
+                }
+                if (dtMs > 0L && dtMs > toDateMs) continue
 
                 rows.add(
                     CustomerGridRow(
@@ -1055,16 +1097,30 @@ class ReportsHubActivity : AppCompatActivity() {
             }
 
             db.collection("receipts").get().addOnSuccessListener { recSnap ->
+                btnSubmitReport.isEnabled = true
+                var priorSeparateReceipts = 0.0
+                var periodDiscount = 0.0
+
                 for (d in recSnap.documents) {
+                    // Skip auto-generated cash/gpay bill receipts so bill-level cash/gpay isn't deducted twice
+                    if (isAutoSaleReceipt(d)) continue
+
                     val cust = safeString(d, "customerName", "partyName", "name")
                     if (cust.isEmpty()) continue
                     if (!isAll && !cust.equals(selectedParty, ignoreCase = true)) continue
 
                     val (dtStr, dtMs) = parseFlexibleDate(d)
-                    if (dtMs > 0L && (dtMs < fromDateMs || dtMs > toDateMs)) continue
-
-                    val recNo = safeString(d, "receiptNo", "billNo").ifEmpty { "RCPT" }
                     val amt = safeDouble(d, "amount", "paidAmount")
+                    val disc = safeDouble(d, "discount")
+
+                    if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                        priorSeparateReceipts += (amt + disc)
+                        continue
+                    }
+                    if (dtMs > 0L && dtMs > toDateMs) continue
+
+                    periodDiscount += disc
+                    val recNo = safeString(d, "receiptNo", "billNo").ifEmpty { "RCPT" }
                     val mode = safeString(d, "paymentMode", "payMode", "mode").uppercase(Locale.getDefault())
                     val cash = if (mode.contains("GPAY") || mode.contains("UPI")) 0.0 else amt
                     val gpay = if (mode.contains("GPAY") || mode.contains("UPI")) amt else 0.0
@@ -1081,16 +1137,16 @@ class ReportsHubActivity : AppCompatActivity() {
                             amount = 0.0,
                             cash = cash,
                             gpay = gpay,
-                            credit = -amt,
+                            credit = -(amt + disc),
                             isReceiptOnly = true
                         )
                     )
                 }
 
                 rows.sortWith(
-                    compareBy<CustomerGridRow> { it.salesNoInt }
+                    compareBy<CustomerGridRow> { it.dateMs }
+                        .thenBy { it.salesNoInt }
                         .thenBy { it.salesNoStr }
-                        .thenBy { it.dateMs }
                 )
 
                 llGridRowsContainer.removeAllViews()
@@ -1133,10 +1189,11 @@ class ReportsHubActivity : AppCompatActivity() {
                     )
                 }
 
+                val effectiveOpening = (masterOpBal + priorSales - priorBillPaid - priorSeparateReceipts).coerceAtLeast(0.0)
                 val totalPaid = sumCash + sumGpay
-                val closingBal = opBal + sumAmt - totalPaid
+                val closingBal = (effectiveOpening + sumAmt - totalPaid - periodDiscount).coerceAtLeast(0.0)
 
-                tvSummaryOpening.text = fmtMoney(opBal)
+                tvSummaryOpening.text = fmtMoney(effectiveOpening)
                 tvSummarySalesOrPur.text = fmtMoney(sumAmt)
                 tvSummaryReceivedOrPaid.text = fmtMoney(totalPaid)
                 tvSummaryClosing.text = fmtMoney(closingBal)
