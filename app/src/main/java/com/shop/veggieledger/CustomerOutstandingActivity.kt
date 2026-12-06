@@ -350,20 +350,29 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         val rawName = safeString(doc, "name", "customerName")
                         if (rawName.isEmpty()) continue
                         val nName = normName(rawName)
-                        val cKey = "CUST_${doc.id}"
+                        val cKey = if (nName == "cash") "NAME_cash" else "CUST_${doc.id}"
 
                         idToCanonical[doc.id] = cKey
                         nameToCanonical[nName] = cKey
-                        canonicalDisplayName[cKey] = rawName
+                        canonicalDisplayName[cKey] = if (nName == "cash") "Cash" else rawName
 
                         val phone = safeString(doc, "contact", "phone", "mobile", "contactNo")
                         canonicalPhone[cKey] = if (phone == "0" || phone == "-") "" else phone
-                        canonicalOpBal[cKey] = safeDouble(doc, "opbal", "openingBalance", "opBal")
+                        canonicalOpBal[cKey] = if (nName == "cash") 0.0 else safeDouble(doc, "opbal", "openingBalance", "opBal")
                     }
 
                     fun resolveCanonicalKey(docIdRaw: String, nameRaw: String): String {
                         val effectiveName = nameRaw.trim().ifEmpty { "Cash" }
                         val nName = normName(effectiveName)
+                        if (nName == "cash") {
+                            nameToCanonical["cash"] = "NAME_cash"
+                            if (!canonicalDisplayName.containsKey("NAME_cash")) {
+                                canonicalDisplayName["NAME_cash"] = "Cash"
+                                canonicalPhone["NAME_cash"] = ""
+                                canonicalOpBal["NAME_cash"] = 0.0
+                            }
+                            return "NAME_cash"
+                        }
                         if (docIdRaw.isNotEmpty() && idToCanonical.containsKey(docIdRaw)) {
                             return idToCanonical[docIdRaw]!!
                         }
@@ -391,8 +400,10 @@ class CustomerOutstandingActivity : AppCompatActivity() {
 
                     val receiptLinkedRefs = HashSet<String>()
 
-                    // 1. Process Receipts (Skip auto-generated bill receipts so bill-level cash/gpay isn't counted twice)
+                    // 1. Process Receipts (Skip auto-generated bill receipts BEFORE adding to receiptLinkedRefs)
                     for (doc in recSnap.documents) {
+                        if (isAutoSaleReceipt(doc)) continue
+
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
 
@@ -410,8 +421,6 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                                 if (bNo.isNotEmpty()) receiptLinkedRefs.add(bNo)
                             }
                         }
-
-                        if (isAutoSaleReceipt(doc)) continue
 
                         val cKey = resolveCanonicalKey(
                             safeString(doc, "customerId"),
@@ -431,7 +440,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         }
                     }
 
-                    // 2. Process Sales (Accurately separates Credit vs immediate Cash/GPay paid on the bill)
+                    // 2. Process Sales (Cash customer always settles 100% on the bill)
                     for (doc in salesSnap.documents) {
                         val docYmd = extractYmdInt(doc)
                         if (docYmd <= 0 || docYmd > targetYmd) continue
@@ -453,6 +462,7 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         val pMode = safeString(doc, "paymentMode", "payMode", "paymentTag")
 
                         val paidOnBill = when {
+                            cKey == "NAME_cash" -> tot
                             alreadyInReceipts -> 0.0
                             explicitCash > 0.0 || explicitGpay > 0.0 -> (explicitCash + explicitGpay).coerceAtMost(tot)
                             explicitCredit > 0.0 -> (tot - explicitCredit).coerceAtLeast(0.0)
@@ -478,8 +488,12 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                     customerNames.clear()
                     customerNames.add("ALL CUSTOMERS")
 
-                    val sortedKeys = canonicalDisplayName.keys.sortedBy {
-                        canonicalDisplayName[it]?.lowercase(Locale.getDefault()) ?: ""
+                    val sortedKeys = canonicalDisplayName.keys.sortedWith { k1, k2 ->
+                        when {
+                            k1 == "NAME_cash" -> -1
+                            k2 == "NAME_cash" -> 1
+                            else -> (canonicalDisplayName[k1] ?: "").compareTo(canonicalDisplayName[k2] ?: "", ignoreCase = true)
+                        }
                     }
 
                     for (cKey in sortedKeys) {
@@ -491,13 +505,21 @@ class CustomerOutstandingActivity : AppCompatActivity() {
                         val prevInc = prevIncomeMap[cKey] ?: 0.0
                         val prevDisc = prevDiscMap[cKey] ?: 0.0
 
-                        val todayOpBal = (masterOpBal + prevSales - prevInc - prevDisc).coerceAtLeast(0.0)
+                        val todayOpBal = if (cKey == "NAME_cash") {
+                            0.0
+                        } else {
+                            (masterOpBal + prevSales - prevInc - prevDisc).coerceAtLeast(0.0)
+                        }
 
                         val todaySales = todaySalesMap[cKey] ?: 0.0
                         val todayInc = todayIncomeMap[cKey] ?: 0.0
                         val todayDisc = todayDiscMap[cKey] ?: 0.0
 
-                        val todayClBal = (todayOpBal + todaySales - todayInc - todayDisc).coerceAtLeast(0.0)
+                        val todayClBal = if (cKey == "NAME_cash") {
+                            0.0
+                        } else {
+                            (todayOpBal + todaySales - todayInc - todayDisc).coerceAtLeast(0.0)
+                        }
 
                         customerNames.add(displayName)
 
