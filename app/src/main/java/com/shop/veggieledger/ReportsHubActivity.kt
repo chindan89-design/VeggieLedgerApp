@@ -1,12 +1,17 @@
 package com.shop.veggieledger
 
 import android.app.DatePickerDialog
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -15,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -30,11 +36,17 @@ class ReportsHubActivity : AppCompatActivity() {
 
     private lateinit var tvReportTitle: TextView
     private lateinit var tvReportSubTitle: TextView
+    private lateinit var tvFromDateLabel: TextView
     private lateinit var etFromDate: EditText
+    private lateinit var rightDateCol: LinearLayout
     private lateinit var etToDate: EditText
     private lateinit var tvPartyLabel: TextView
     private lateinit var spParty: Spinner
+    private lateinit var llItemFilterSection: LinearLayout
+    private lateinit var spItemFilter: Spinner
     private lateinit var btnSubmitReport: Button
+    private lateinit var btnExportPdf: Button
+    private lateinit var printWebView: WebView
 
     // Summary Views
     private lateinit var tvSummaryOpening: TextView
@@ -48,9 +60,13 @@ class ReportsHubActivity : AppCompatActivity() {
     private lateinit var llGridHeaderContainer: LinearLayout
     private lateinit var llGridRowsContainer: LinearLayout
 
+    // Modes: PURCHASE_DATEWISE | SUPPLIER_SUMMARY | CUSTOMER_STATEMENT | CUSTOMER_OUTSTANDING
     private var activeReportType: String = "CUSTOMER_STATEMENT"
     private val partyNames = ArrayList<String>()
     private val partyOpeningBal = HashMap<String, Double>()
+    private val purchaseItemNames = ArrayList<String>()
+
+    private var lastGeneratedPdfHtml: String = ""
 
     private var fromDateMs: Long = 0L
     private var toDateMs: Long = Long.MAX_VALUE
@@ -86,6 +102,27 @@ class ReportsHubActivity : AppCompatActivity() {
         val amount: Double
     )
 
+    data class SupplierSummaryRow(
+        val supplierName: String,
+        val opBal: Double,
+        val billCount: Int,
+        val totalNetKgs: Double,
+        val avgRate: Double,
+        val purchaseAmt: Double,
+        val paidAmt: Double,
+        val closingBal: Double
+    )
+
+    data class CustomerOutRow(
+        val customerName: String,
+        val phone: String,
+        val opBal: Double,
+        val todaySales: Double,
+        val todayIncome: Double,
+        val todayDiscount: Double,
+        val closingBal: Double
+    )
+
     private val navyDark = Color.parseColor("#0F172A")
     private val headerBlue = Color.parseColor("#1E40AF")
     private val pageBg = Color.parseColor("#F1F5F9")
@@ -104,15 +141,22 @@ class ReportsHubActivity : AppCompatActivity() {
         val rawTitle = (intent.getStringExtra("REPORT_TITLE") ?: "").trim().uppercase(Locale.getDefault())
 
         activeReportType = when {
-            rawType.contains("PURCHASE") || rawType.contains("SUPPLIER") ||
-                rawTitle.contains("PURCHASE") || rawTitle.contains("SUPPLIER") -> "PURCHASE_REPORT"
+            rawType.contains("SUPPLIERWISE") || rawType.contains("SUPPLIER_STATEMENT") ||
+                rawTitle.contains("SUPPLIERWISE") || rawTitle.contains("SUPPLIER STATEMENT") ||
+                rawTitle.contains("SUPPLIER LEDGER") -> "SUPPLIER_SUMMARY"
+
+            rawType.contains("PURCHASE") || rawTitle.contains("PURCHASE") -> "PURCHASE_DATEWISE"
+
+            rawType.contains("OUTSTANDING") || rawTitle.contains("OUTSTANDING") -> "CUSTOMER_OUTSTANDING"
+
             else -> "CUSTOMER_STATEMENT"
         }
 
-        val displayHeading = if (activeReportType == "PURCHASE_REPORT") {
-            "PURCHASE REPORT (DATE-WISE)"
-        } else {
-            "CUSTOMER LEDGER STATEMENT"
+        val displayHeading = when (activeReportType) {
+            "SUPPLIER_SUMMARY" -> "SUPPLIER LEDGER SUMMARY"
+            "PURCHASE_DATEWISE" -> "PURCHASE REPORT (DATE-WISE)"
+            "CUSTOMER_OUTSTANDING" -> "CUSTOMER OUTSTANDING REPORT"
+            else -> "CUSTOMER LEDGER STATEMENT"
         }
 
         buildUi(displayHeading)
@@ -169,6 +213,10 @@ class ReportsHubActivity : AppCompatActivity() {
             if (!s.isNullOrEmpty() && !s.equals("null", ignoreCase = true)) return s
         }
         return ""
+    }
+
+    private fun normName(raw: String): String {
+        return raw.trim().replace("\\s+".toRegex(), " ").lowercase(Locale.getDefault())
     }
 
     private fun isAutoSaleReceipt(doc: DocumentSnapshot): Boolean {
@@ -254,11 +302,23 @@ class ReportsHubActivity : AppCompatActivity() {
         toDateMs = normalizeEndOfDay(calTo.timeInMillis)
         etToDate.setText(dateSdf.format(calTo.time))
 
-        val calFrom = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1)
+        if (activeReportType == "CUSTOMER_OUTSTANDING") {
+            // As-On Date mode uses single date selector
+            fromDateMs = normalizeStartOfDay(calTo.timeInMillis)
+            etFromDate.setText(dateSdf.format(calTo.time))
+            tvFromDateLabel.text = "As On Date"
+            rightDateCol.visibility = View.GONE
+        } else {
+            val calFrom = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+            }
+            fromDateMs = normalizeStartOfDay(calFrom.timeInMillis)
+            etFromDate.setText(dateSdf.format(calFrom.time))
         }
-        fromDateMs = normalizeStartOfDay(calFrom.timeInMillis)
-        etFromDate.setText(dateSdf.format(calFrom.time))
+    }
+
+    private fun isSupplierMode(): Boolean {
+        return activeReportType == "PURCHASE_DATEWISE" || activeReportType == "SUPPLIER_SUMMARY"
     }
 
     private fun buildUi(displayHeading: String) {
@@ -299,10 +359,11 @@ class ReportsHubActivity : AppCompatActivity() {
         headerBanner.addView(tvReportTitle)
 
         tvReportSubTitle = TextView(this).apply {
-            text = if (activeReportType == "PURCHASE_REPORT") {
-                "THIRUVENI COCONUTS • Select Date & Supplier, then tap SUBMIT"
-            } else {
-                "THIRUVENI COCONUTS • Select Date & Customer, then tap SUBMIT"
+            text = when (activeReportType) {
+                "SUPPLIER_SUMMARY" -> "THIRUVENI COCONUTS • Supplier-wise Loads, Net Kgs, Avg Rate, Paid & Payable Balance"
+                "PURCHASE_DATEWISE" -> "THIRUVENI COCONUTS • Date-wise Purchase Bills with Supplier & Item Filter"
+                "CUSTOMER_OUTSTANDING" -> "THIRUVENI COCONUTS • Customer Opening, Sales, Income, Discount & Closing Balance"
+                else -> "THIRUVENI COCONUTS • Customer Ledger History (Select Filters & Tap SUBMIT)"
             }
             textSize = 11f
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -311,7 +372,7 @@ class ReportsHubActivity : AppCompatActivity() {
         headerBanner.addView(tvReportSubTitle)
         root.addView(headerBanner)
 
-        // 2. FILTER CARD (FROM DATE | TO DATE | PARTY DROPDOWN | SUBMIT + ALL DATES)
+        // 2. FILTER CARD
         val filterCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 14, borderGray, 1)
@@ -349,6 +410,9 @@ class ReportsHubActivity : AppCompatActivity() {
                 DatePickerDialog(this@ReportsHubActivity, { _, y, m, d ->
                     c.set(y, m, d)
                     fromDateMs = normalizeStartOfDay(c.timeInMillis)
+                    if (activeReportType == "CUSTOMER_OUTSTANDING") {
+                        toDateMs = normalizeEndOfDay(c.timeInMillis)
+                    }
                     setText(dateSdf.format(c.time))
                 }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
             }
@@ -379,17 +443,18 @@ class ReportsHubActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(5)
             }
-            addView(TextView(this@ReportsHubActivity).apply {
+            tvFromDateLabel = TextView(this@ReportsHubActivity).apply {
                 text = "From Date"
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(textMuted)
                 setPadding(2, 0, 0, dp(3))
-            })
+            }
+            addView(tvFromDateLabel)
             addView(etFromDate)
         }
 
-        val rightDateCol = LinearLayout(this).apply {
+        rightDateCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(5)
@@ -409,7 +474,7 @@ class ReportsHubActivity : AppCompatActivity() {
         filterCard.addView(dateRow)
 
         tvPartyLabel = TextView(this).apply {
-            text = if (activeReportType == "PURCHASE_REPORT") "Supplier Name" else "Customer Name"
+            text = if (isSupplierMode()) "Supplier Name" else "Customer Name"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(textMuted)
@@ -429,6 +494,35 @@ class ReportsHubActivity : AppCompatActivity() {
         }
         filterCard.addView(spParty)
 
+        // ITEM FILTER DROPDOWN FOR DATEWISE PURCHASE REPORT
+        llItemFilterSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (activeReportType == "PURCHASE_DATEWISE") View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        llItemFilterSection.addView(TextView(this).apply {
+            text = "Item Name"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textMuted)
+            setPadding(2, 0, 0, dp(3))
+        })
+        spItemFilter = Spinner(this).apply {
+            background = roundBg(rowAltBg, 9, borderGray, 1)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            )
+        }
+        llItemFilterSection.addView(spItemFilter)
+        filterCard.addView(llItemFilterSection)
+
         val actionButtonsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -441,31 +535,26 @@ class ReportsHubActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             background = roundBg(headerBlue, 9)
             minHeight = dp(44)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply {
                 marginEnd = dp(6)
             }
             setOnClickListener { triggerRefreshSelectedParty() }
         }
         actionButtonsRow.addView(btnSubmitReport)
 
-        val btnShowAllDates = Button(this).apply {
-            text = "ALL DATES"
-            textSize = 11.5f
+        btnExportPdf = Button(this).apply {
+            text = "PDF EXPORT"
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = roundBg(Color.parseColor("#0F766E"), 9)
+            background = roundBg(Color.parseColor("#C2410C"), 9)
             minHeight = dp(44)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f).apply {
                 marginStart = dp(6)
             }
-            setOnClickListener {
-                fromDateMs = 0L
-                toDateMs = Long.MAX_VALUE
-                etFromDate.setText("01-01-2020")
-                etToDate.setText(dateSdf.format(Date()))
-            }
+            setOnClickListener { exportReportToA4Pdf() }
         }
-        actionButtonsRow.addView(btnShowAllDates)
+        actionButtonsRow.addView(btnExportPdf)
 
         filterCard.addView(actionButtonsRow)
         root.addView(filterCard)
@@ -483,19 +572,24 @@ class ReportsHubActivity : AppCompatActivity() {
             }
         }
 
-        val isPur = (activeReportType == "PURCHASE_REPORT")
+        val isSup = isSupplierMode()
         val box1 = makeSummaryBox(summaryStrip, "Opening", "0.00", textDark)
         tvSummaryOpening = box1.second
 
-        val box2 = makeSummaryBox(summaryStrip, if (isPur) "Purchase" else "Sales Amt", "0.00", headerBlue)
+        val box2 = makeSummaryBox(summaryStrip, if (isSup) "Purchase" else "Sales Amt", "0.00", headerBlue)
         tvSummarySalesOrPurLabel = box2.first
         tvSummarySalesOrPur = box2.second
 
-        val box3 = makeSummaryBox(summaryStrip, if (isPur) "Paid Amt" else "Cash+GPay", "0.00", Color.parseColor("#15803D"))
+        val box3 = makeSummaryBox(
+            summaryStrip,
+            if (isSup) "Paid Amt" else if (activeReportType == "CUSTOMER_OUTSTANDING") "Income+Disc" else "Cash+GPay",
+            "0.00",
+            Color.parseColor("#15803D")
+        )
         tvSummaryReceivedOrPaidLabel = box3.first
         tvSummaryReceivedOrPaid = box3.second
 
-        val box4 = makeSummaryBox(summaryStrip, if (isPur) "Payable Bal" else "Closing Bal", "0.00", Color.parseColor("#B91C1C"))
+        val box4 = makeSummaryBox(summaryStrip, if (isSup) "Payable Bal" else "Closing Bal", "0.00", Color.parseColor("#B91C1C"))
         tvSummaryClosing = box4.second
 
         root.addView(summaryStrip)
@@ -591,6 +685,94 @@ class ReportsHubActivity : AppCompatActivity() {
         })
     }
 
+    // =========================================================================
+    // TABLE 1: SUPPLIER LEDGER SUMMARY HEADERS & ROWS
+    // =========================================================================
+    private fun buildSupplierSummaryHeaderRow(): LinearLayout {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(navyDark)
+        }
+        val hdrColor = Color.WHITE
+        val divCol = Color.parseColor("#334155")
+
+        headerRow.addView(makeGridCell("Supplier Name", 140, Gravity.START, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Op. Bal", 84, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Loads", 58, Gravity.CENTER, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Net Kgs", 82, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Avg Rate", 74, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Purchase Amt", 94, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Paid Amt", 88, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Closing Bal", 94, Gravity.END, true, hdrColor))
+        return headerRow
+    }
+
+    private fun buildSupplierSummaryDataRow(item: SupplierSummaryRow, rowIndex: Int): LinearLayout {
+        val rowBg = if (rowIndex % 2 == 1) rowAltBg else cardWhite
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(rowBg)
+        }
+
+        row.addView(makeGridCell(item.supplierName, 140, Gravity.START, true, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.opBal), 84, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(item.billCount.toString(), 58, Gravity.CENTER, true, headerBlue))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtQty(item.totalNetKgs), 82, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.avgRate), 74, Gravity.END, false, textMuted))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.purchaseAmt), 94, Gravity.END, true, headerBlue))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.paidAmt), 88, Gravity.END, true, Color.parseColor("#15803D")))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.closingBal), 94, Gravity.END, true, Color.parseColor("#B91C1C")))
+        return row
+    }
+
+    private fun buildSupplierSummaryTotalRow(
+        totOp: Double,
+        totLoads: Int,
+        totKgs: Double,
+        totPur: Double,
+        totPaid: Double,
+        totCl: Double
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(totalRowBg)
+        }
+        val avgR = if (totKgs > 0.005) totPur / totKgs else 0.0
+        row.addView(makeGridCell("GRAND TOTAL", 140, Gravity.START, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totOp), 84, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(totLoads.toString(), 58, Gravity.CENTER, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtQty(totKgs), 82, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(avgR), 74, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totPur), 94, Gravity.END, true, headerBlue))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totPaid), 88, Gravity.END, true, Color.parseColor("#15803D")))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totCl), 94, Gravity.END, true, Color.parseColor("#B91C1C")))
+        return row
+    }
+
+    // =========================================================================
+    // TABLE 2: DATE-WISE PURCHASE REPORT HEADERS & ROWS
+    // =========================================================================
     private fun buildPurchaseHeaderRow(): LinearLayout {
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -683,6 +865,86 @@ class ReportsHubActivity : AppCompatActivity() {
         return row
     }
 
+    // =========================================================================
+    // TABLE 3: CUSTOMER OUTSTANDING HEADERS & ROWS
+    // =========================================================================
+    private fun buildCustomerOutHeaderRow(): LinearLayout {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(navyDark)
+        }
+        val hdrColor = Color.WHITE
+        val divCol = Color.parseColor("#334155")
+
+        headerRow.addView(makeGridCell("Customer Name", 145, Gravity.START, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Op. Bal", 84, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Sales", 84, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Income", 84, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Discount", 76, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Cl. Bal", 92, Gravity.END, true, hdrColor))
+        addVerticalDivider(headerRow, divCol)
+        headerRow.addView(makeGridCell("Phone No", 105, Gravity.CENTER, true, hdrColor))
+        return headerRow
+    }
+
+    private fun buildCustomerOutDataRow(item: CustomerOutRow, rowIndex: Int): LinearLayout {
+        val rowBg = if (rowIndex % 2 == 1) rowAltBg else cardWhite
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(rowBg)
+        }
+
+        row.addView(makeGridCell(item.customerName, 145, Gravity.START, true, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.opBal), 84, Gravity.END, false, textDark))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.todaySales), 84, Gravity.END, false, headerBlue))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.todayIncome), 84, Gravity.END, false, Color.parseColor("#15803D")))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.todayDiscount), 76, Gravity.END, false, textMuted))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(fmtMoney(item.closingBal), 92, Gravity.END, true, Color.parseColor("#B91C1C")))
+        addVerticalDivider(row)
+        row.addView(makeGridCell(item.phone.ifEmpty { "-" }, 105, Gravity.CENTER, false, textDark))
+        return row
+    }
+
+    private fun buildCustomerOutTotalRow(
+        totOp: Double,
+        totSal: Double,
+        totInc: Double,
+        totDisc: Double,
+        totCl: Double
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(totalRowBg)
+        }
+        row.addView(makeGridCell("GRAND TOTAL", 145, Gravity.START, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totOp), 84, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totSal), 84, Gravity.END, true, headerBlue))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totInc), 84, Gravity.END, true, Color.parseColor("#15803D")))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totDisc), 76, Gravity.END, true, navyDark))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell(fmtMoney(totCl), 92, Gravity.END, true, Color.parseColor("#B91C1C")))
+        addVerticalDivider(row, headerBlue)
+        row.addView(makeGridCell("-", 105, Gravity.CENTER, true, navyDark))
+        return row
+    }
+
+    // =========================================================================
+    // TABLE 4: CUSTOMER STATEMENT HEADERS & ROWS
+    // =========================================================================
     private fun buildCustomerHeaderRow(): LinearLayout {
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -775,12 +1037,17 @@ class ReportsHubActivity : AppCompatActivity() {
 
     private fun triggerRefreshSelectedParty() {
         val pos = spParty.selectedItemPosition
-        val defaultAll = if (activeReportType == "PURCHASE_REPORT") "All Suppliers" else "All Customers"
+        val defaultAll = if (isSupplierMode()) "All Suppliers" else "All Customers"
         val selected = partyNames.getOrNull(pos) ?: defaultAll
-        if (activeReportType == "PURCHASE_REPORT") {
-            renderPurchaseReport(selected)
-        } else {
-            renderCustomerLedgerStatement(selected)
+
+        when (activeReportType) {
+            "SUPPLIER_SUMMARY" -> renderSupplierLedgerSummary(selected)
+            "PURCHASE_DATEWISE" -> {
+                val selectedItem = spItemFilter.selectedItem?.toString() ?: "All Items"
+                renderPurchaseReport(selected, selectedItem)
+            }
+            "CUSTOMER_OUTSTANDING" -> renderCustomerOutstandingReport(selected)
+            else -> renderCustomerLedgerStatement(selected)
         }
     }
 
@@ -789,24 +1056,29 @@ class ReportsHubActivity : AppCompatActivity() {
         partyOpeningBal.clear()
 
         llGridHeaderContainer.removeAllViews()
-        if (activeReportType == "PURCHASE_REPORT") {
-            llGridHeaderContainer.addView(buildPurchaseHeaderRow())
-        } else {
-            llGridHeaderContainer.addView(buildCustomerHeaderRow())
+        when (activeReportType) {
+            "SUPPLIER_SUMMARY" -> llGridHeaderContainer.addView(buildSupplierSummaryHeaderRow())
+            "PURCHASE_DATEWISE" -> llGridHeaderContainer.addView(buildPurchaseHeaderRow())
+            "CUSTOMER_OUTSTANDING" -> llGridHeaderContainer.addView(buildCustomerOutHeaderRow())
+            else -> llGridHeaderContainer.addView(buildCustomerHeaderRow())
         }
 
         llGridRowsContainer.removeAllViews()
         llGridRowsContainer.addView(TextView(this).apply {
-            text = "Select Date & Party, then tap SUBMIT to view statement."
+            text = "Select filters above and tap SUBMIT to load report."
             textSize = 13f
             setTextColor(textMuted)
             setPadding(dp(12), dp(16), dp(12), dp(16))
         })
 
-        val allLabel = if (activeReportType == "PURCHASE_REPORT") "All Suppliers" else "All Customers"
+        val allLabel = if (isSupplierMode()) "All Suppliers" else "All Customers"
         partyNames.add(allLabel)
+        if (!isSupplierMode()) {
+            partyNames.add("Cash")
+            partyOpeningBal["cash"] = 0.0
+        }
 
-        val collectionName = if (activeReportType == "PURCHASE_REPORT") "suppliers" else "customers"
+        val collectionName = if (isSupplierMode()) "suppliers" else "customers"
 
         db.collection(collectionName).get().addOnSuccessListener { snap ->
             val fetchedNames = ArrayList<String>()
@@ -815,6 +1087,7 @@ class ReportsHubActivity : AppCompatActivity() {
             for (doc in snap.documents) {
                 val nm = safeString(doc, "name", "customerName", "supplierName", "partyName")
                 if (nm.isNotEmpty()) {
+                    if (nm.equals("Cash", ignoreCase = true) && !isSupplierMode()) continue
                     if (!fetchedNames.any { it.equals(nm, ignoreCase = true) }) {
                         fetchedNames.add(nm)
                     }
@@ -830,12 +1103,496 @@ class ReportsHubActivity : AppCompatActivity() {
 
             spParty.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, partyNames)
         }
+
+        if (activeReportType == "PURCHASE_DATEWISE") {
+            loadPurchaseItemsDropdown()
+        }
+    }
+
+    private fun loadPurchaseItemsDropdown() {
+        val uniqueItems = LinkedHashSet<String>()
+        uniqueItems.add("All Items")
+        uniqueItems.add("COCONUT")
+        uniqueItems.add("Onion")
+        uniqueItems.add("Tomato")
+        uniqueItems.add("Potato")
+
+        purchaseItemNames.clear()
+        purchaseItemNames.addAll(uniqueItems)
+        spItemFilter.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, purchaseItemNames)
+
+        db.collection("items").get().addOnSuccessListener { itemSnap ->
+            for (d in itemSnap.documents) {
+                val nm = safeString(d, "itemName", "name")
+                if (nm.isNotEmpty() && !uniqueItems.any { it.equals(nm, ignoreCase = true) }) {
+                    uniqueItems.add(nm)
+                }
+            }
+            db.collection("purchases").get().addOnSuccessListener { purSnap ->
+                for (d in purSnap.documents) {
+                    val itemsList = d.get("items") as? List<*>
+                    if (!itemsList.isNullOrEmpty()) {
+                        for (entry in itemsList) {
+                            val map = entry as? Map<*, *> ?: continue
+                            val nm = map["itemName"]?.toString()?.trim().orEmpty()
+                            if (nm.isNotEmpty() && !uniqueItems.any { it.equals(nm, ignoreCase = true) }) {
+                                uniqueItems.add(nm)
+                            }
+                        }
+                    } else {
+                        val nm = safeString(d, "itemName")
+                        if (nm.isNotEmpty() && !uniqueItems.any { it.equals(nm, ignoreCase = true) }) {
+                            uniqueItems.add(nm)
+                        }
+                    }
+                }
+                val sortedOthers = uniqueItems.filter { !it.equals("All Items", true) }
+                    .sortedBy { it.lowercase(Locale.getDefault()) }
+                purchaseItemNames.clear()
+                purchaseItemNames.add("All Items")
+                purchaseItemNames.addAll(sortedOthers)
+                spItemFilter.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, purchaseItemNames)
+            }
+        }
     }
 
     // =========================================================================
-    // RENDER 1: DATE-WISE PURCHASE REPORT
+    // RENDER A: SUPPLIER LEDGER SUMMARY (CONSOLIDATED PER SUPPLIER)
     // =========================================================================
-    private fun renderPurchaseReport(selectedSupplier: String) {
+    private fun renderSupplierLedgerSummary(selectedSupplier: String) {
+        btnSubmitReport.isEnabled = false
+        llGridRowsContainer.removeAllViews()
+        llGridRowsContainer.addView(TextView(this).apply {
+            text = "Calculating supplier ledger summary..."
+            textSize = 13f
+            setTextColor(textMuted)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        })
+
+        val isAll = selectedSupplier.equals("All Suppliers", ignoreCase = true)
+
+        db.collection("suppliers").get().addOnSuccessListener { supSnap ->
+            db.collection("purchases").get().addOnSuccessListener { purSnap ->
+                db.collection("payments").get().addOnSuccessListener { paySnap ->
+                    btnSubmitReport.isEnabled = true
+
+                    val displayMap = LinkedHashMap<String, String>()
+                    val masterOpMap = HashMap<String, Double>()
+
+                    for (d in supSnap.documents) {
+                        val nm = safeString(d, "name", "supplierName", "partyName")
+                        if (nm.isEmpty()) continue
+                        val key = normName(nm)
+                        displayMap[key] = nm
+                        masterOpMap[key] = safeDouble(d, "openingBalance", "opbal", "opBal")
+                    }
+
+                    val priorPurMap = HashMap<String, Double>()
+                    val periodPurMap = HashMap<String, Double>()
+                    val periodKgsMap = HashMap<String, Double>()
+                    val periodLoadsMap = HashMap<String, Int>()
+                    val periodCashPurPaidMap = HashMap<String, Double>()
+                    val priorCashPurPaidMap = HashMap<String, Double>()
+
+                    for (d in purSnap.documents) {
+                        val nm = safeString(d, "supplierName", "name", "partyName")
+                        if (nm.isEmpty()) continue
+                        val key = normName(nm)
+                        if (!displayMap.containsKey(key)) {
+                            displayMap[key] = nm
+                            masterOpMap[key] = 0.0
+                        }
+
+                        val (_, dtMs) = parseFlexibleDate(d)
+                        val amt = safeDouble(d, "grandTotal", "amount")
+                        val pMode = safeString(d, "payMode", "paymentMode")
+                        val isCashPur = pMode.equals("Cash", ignoreCase = true)
+
+                        var netKgs = 0.0
+                        val itemsList = d.get("items") as? List<*>
+                        if (!itemsList.isNullOrEmpty()) {
+                            for (entry in itemsList) {
+                                val m = entry as? Map<*, *> ?: continue
+                                netKgs += (m["kgs"] as? Number)?.toDouble()
+                                    ?: (m["netKgs"] as? Number)?.toDouble() ?: 0.0
+                            }
+                        } else {
+                            netKgs = safeDouble(d, "totalKgs", "netKgs", "kgs", "qty")
+                        }
+
+                        if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                            priorPurMap[key] = (priorPurMap[key] ?: 0.0) + amt
+                            if (isCashPur) {
+                                priorCashPurPaidMap[key] = (priorCashPurPaidMap[key] ?: 0.0) + amt
+                            }
+                            continue
+                        }
+                        if (dtMs > 0L && dtMs > toDateMs) continue
+
+                        periodPurMap[key] = (periodPurMap[key] ?: 0.0) + amt
+                        periodKgsMap[key] = (periodKgsMap[key] ?: 0.0) + netKgs
+                        periodLoadsMap[key] = (periodLoadsMap[key] ?: 0) + 1
+                        if (isCashPur) {
+                            periodCashPurPaidMap[key] = (periodCashPurPaidMap[key] ?: 0.0) + amt
+                        }
+                    }
+
+                    val priorPayMap = HashMap<String, Double>()
+                    val periodPayMap = HashMap<String, Double>()
+
+                    for (d in paySnap.documents) {
+                        val nm = safeString(d, "supplierName", "name", "partyName")
+                        if (nm.isEmpty()) continue
+                        val key = normName(nm)
+                        if (!displayMap.containsKey(key)) {
+                            displayMap[key] = nm
+                            masterOpMap[key] = 0.0
+                        }
+
+                        val (_, dtMs) = parseFlexibleDate(d)
+                        val settled = safeDouble(d, "totalSettled").let {
+                            if (it > 0.0) it else (safeDouble(d, "amount") + safeDouble(d, "discount"))
+                        }
+
+                        if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                            priorPayMap[key] = (priorPayMap[key] ?: 0.0) + settled
+                            continue
+                        }
+                        if (dtMs > 0L && dtMs > toDateMs) continue
+
+                        periodPayMap[key] = (periodPayMap[key] ?: 0.0) + settled
+                    }
+
+                    val summaryRows = ArrayList<SupplierSummaryRow>()
+                    val sortedKeys = displayMap.keys.sortedBy { displayMap[it]?.lowercase(Locale.getDefault()) ?: "" }
+
+                    var grandOp = 0.0
+                    var grandLoads = 0
+                    var grandKgs = 0.0
+                    var grandPur = 0.0
+                    var grandPaid = 0.0
+                    var grandCl = 0.0
+
+                    for (key in sortedKeys) {
+                        val dispName = displayMap[key] ?: continue
+                        if (!isAll && !dispName.equals(selectedSupplier, ignoreCase = true)) continue
+
+                        val mOp = masterOpMap[key] ?: 0.0
+                        val pPur = priorPurMap[key] ?: 0.0
+                        val pPaid = (priorPayMap[key] ?: 0.0) + (priorCashPurPaidMap[key] ?: 0.0)
+
+                        val effOp = (mOp + pPur - pPaid).coerceAtLeast(0.0)
+                        val loads = periodLoadsMap[key] ?: 0
+                        val kgs = periodKgsMap[key] ?: 0.0
+                        val pur = periodPurMap[key] ?: 0.0
+                        val paid = (periodPayMap[key] ?: 0.0) + (periodCashPurPaidMap[key] ?: 0.0)
+                        val cl = (effOp + pur - paid).coerceAtLeast(0.0)
+
+                        if (isAll && effOp == 0.0 && loads == 0 && pur == 0.0 && paid == 0.0 && cl == 0.0) continue
+
+                        val avgR = if (kgs > 0.005) pur / kgs else 0.0
+
+                        summaryRows.add(
+                            SupplierSummaryRow(
+                                supplierName = dispName,
+                                opBal = effOp,
+                                billCount = loads,
+                                totalNetKgs = kgs,
+                                avgRate = avgR,
+                                purchaseAmt = pur,
+                                paidAmt = paid,
+                                closingBal = cl
+                            )
+                        )
+
+                        grandOp += effOp
+                        grandLoads += loads
+                        grandKgs += kgs
+                        grandPur += pur
+                        grandPaid += paid
+                        grandCl += cl
+                    }
+
+                    llGridRowsContainer.removeAllViews()
+                    if (summaryRows.isEmpty()) {
+                        llGridRowsContainer.addView(TextView(this).apply {
+                            text = "No supplier ledger records found for selected filter."
+                            textSize = 13f
+                            setTextColor(textMuted)
+                            setPadding(dp(12), dp(16), dp(12), dp(16))
+                        })
+                    } else {
+                        summaryRows.forEachIndexed { idx, r ->
+                            llGridRowsContainer.addView(buildSupplierSummaryDataRow(r, idx))
+                            llGridRowsContainer.addView(View(this).apply {
+                                setBackgroundColor(borderGray)
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    dp(1)
+                                )
+                            })
+                        }
+                        llGridRowsContainer.addView(
+                            buildSupplierSummaryTotalRow(grandOp, grandLoads, grandKgs, grandPur, grandPaid, grandCl)
+                        )
+                    }
+
+                    tvSummaryOpening.text = fmtMoney(grandOp)
+                    tvSummarySalesOrPur.text = fmtMoney(grandPur)
+                    tvSummaryReceivedOrPaid.text = fmtMoney(grandPaid)
+                    tvSummaryClosing.text = fmtMoney(grandCl)
+
+                    buildSupplierSummaryPdfHtml(
+                        selectedSupplier = selectedSupplier,
+                        rows = summaryRows,
+                        grandOp = grandOp,
+                        grandLoads = grandLoads,
+                        grandKgs = grandKgs,
+                        grandPur = grandPur,
+                        grandPaid = grandPaid,
+                        grandCl = grandCl
+                    )
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // RENDER B: CUSTOMER OUTSTANDING REPORT (AS ON SELECTED DATE)
+    // =========================================================================
+    private fun renderCustomerOutstandingReport(selectedCustomer: String) {
+        btnSubmitReport.isEnabled = false
+        llGridRowsContainer.removeAllViews()
+        llGridRowsContainer.addView(TextView(this).apply {
+            text = "Calculating customer outstanding..."
+            textSize = 13f
+            setTextColor(textMuted)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        })
+
+        val isAll = selectedCustomer.equals("All Customers", ignoreCase = true)
+        val targetDayStart = fromDateMs
+        val targetDayEnd = normalizeEndOfDay(fromDateMs)
+
+        db.collection("customers").get().addOnSuccessListener { custSnap ->
+            db.collection("sales").get().addOnSuccessListener { salSnap ->
+                db.collection("receipts").get().addOnSuccessListener { recSnap ->
+                    btnSubmitReport.isEnabled = true
+
+                    val displayMap = LinkedHashMap<String, String>()
+                    val phoneMap = HashMap<String, String>()
+                    val masterOpMap = HashMap<String, Double>()
+
+                    displayMap["cash"] = "Cash"
+                    phoneMap["cash"] = ""
+                    masterOpMap["cash"] = 0.0
+
+                    for (d in custSnap.documents) {
+                        val nm = safeString(d, "name", "customerName")
+                        if (nm.isEmpty()) continue
+                        val key = normName(nm)
+                        if (key == "cash") continue
+                        displayMap[key] = nm
+                        val ph = safeString(d, "contact", "phone", "mobile", "contactNo")
+                        phoneMap[key] = if (ph == "0" || ph == "-") "" else ph
+                        masterOpMap[key] = safeDouble(d, "opbal", "openingBalance", "opBal")
+                    }
+
+                    val prevSales = HashMap<String, Double>()
+                    val prevInc = HashMap<String, Double>()
+                    val prevDisc = HashMap<String, Double>()
+
+                    val daySales = HashMap<String, Double>()
+                    val dayInc = HashMap<String, Double>()
+                    val dayDisc = HashMap<String, Double>()
+
+                    val receiptLinkedRefs = HashSet<String>()
+
+                    for (d in recSnap.documents) {
+                        if (isAutoSaleReceipt(d)) continue
+                        val (_, dtMs) = parseFlexibleDate(d)
+                        if (dtMs > 0L && dtMs > targetDayEnd) continue
+
+                        val linkedBill = safeString(d, "billNo", "saleId").lowercase(Locale.getDefault())
+                        if (linkedBill.isNotEmpty()) receiptLinkedRefs.add(linkedBill)
+
+                        val rawAllocs = d.get("billAllocations") as? List<*>
+                        if (rawAllocs != null) {
+                            for (a in rawAllocs) {
+                                val m = a as? Map<*, *> ?: continue
+                                val bId = m["billDocId"]?.toString()?.trim()?.lowercase(Locale.getDefault()) ?: ""
+                                val bNo = m["billNo"]?.toString()?.trim()?.lowercase(Locale.getDefault()) ?: ""
+                                if (bId.isNotEmpty()) receiptLinkedRefs.add(bId)
+                                if (bNo.isNotEmpty()) receiptLinkedRefs.add(bNo)
+                            }
+                        }
+
+                        val nm = safeString(d, "customerName", "name", "partyName")
+                        if (nm.isEmpty()) continue
+                        val key = normName(nm)
+                        if (!displayMap.containsKey(key)) {
+                            displayMap[key] = nm
+                            phoneMap[key] = ""
+                            masterOpMap[key] = 0.0
+                        }
+
+                        val amt = safeDouble(d, "amount", "paidAmount")
+                        val disc = safeDouble(d, "discount")
+
+                        if (dtMs > 0L && dtMs < targetDayStart) {
+                            prevInc[key] = (prevInc[key] ?: 0.0) + amt
+                            prevDisc[key] = (prevDisc[key] ?: 0.0) + disc
+                        } else {
+                            dayInc[key] = (dayInc[key] ?: 0.0) + amt
+                            dayDisc[key] = (dayDisc[key] ?: 0.0) + disc
+                        }
+                    }
+
+                    for (d in salSnap.documents) {
+                        val (_, dtMs) = parseFlexibleDate(d)
+                        if (dtMs > 0L && dtMs > targetDayEnd) continue
+
+                        val nm = safeString(d, "customerName", "name", "partyName").ifEmpty { "Cash" }
+                        val key = normName(nm)
+                        if (!displayMap.containsKey(key)) {
+                            displayMap[key] = nm
+                            phoneMap[key] = ""
+                            masterOpMap[key] = 0.0
+                        }
+
+                        val tot = safeDouble(d, "grandTotal", "amount", "totalAmount")
+                        val billNo = safeString(d, "billNo").lowercase(Locale.getDefault())
+                        val alreadyInRec = (billNo.isNotEmpty() && receiptLinkedRefs.contains(billNo)) ||
+                            receiptLinkedRefs.contains(d.id.lowercase(Locale.getDefault()))
+
+                        val explicitCash = safeDouble(d, "cash", "cashAmt", "cashAmount")
+                        val explicitGpay = safeDouble(d, "gpay", "gpayAmt", "upi", "upiAmount")
+                        val explicitCredit = safeDouble(d, "credit", "creditAmt", "creditAmount", "balanceAmount")
+                        val pMode = safeString(d, "paymentMode", "payMode", "paymentTag")
+
+                        val paidOnBill = when {
+                            key == "cash" -> tot
+                            alreadyInRec -> 0.0
+                            explicitCash > 0.0 || explicitGpay > 0.0 -> (explicitCash + explicitGpay).coerceAtMost(tot)
+                            explicitCredit > 0.0 -> (tot - explicitCredit).coerceAtLeast(0.0)
+                            pMode.equals("Credit", ignoreCase = true) -> 0.0
+                            else -> tot
+                        }
+
+                        if (dtMs > 0L && dtMs < targetDayStart) {
+                            prevSales[key] = (prevSales[key] ?: 0.0) + tot
+                            if (paidOnBill > 0.0) {
+                                prevInc[key] = (prevInc[key] ?: 0.0) + paidOnBill
+                            }
+                        } else {
+                            daySales[key] = (daySales[key] ?: 0.0) + tot
+                            if (paidOnBill > 0.0) {
+                                dayInc[key] = (dayInc[key] ?: 0.0) + paidOnBill
+                            }
+                        }
+                    }
+
+                    val outRows = ArrayList<CustomerOutRow>()
+                    val sortedKeys = displayMap.keys.sortedWith { k1, k2 ->
+                        when {
+                            k1 == "cash" -> -1
+                            k2 == "cash" -> 1
+                            else -> (displayMap[k1] ?: "").compareTo(displayMap[k2] ?: "", ignoreCase = true)
+                        }
+                    }
+
+                    var grandOp = 0.0
+                    var grandSal = 0.0
+                    var grandInc = 0.0
+                    var grandDisc = 0.0
+                    var grandCl = 0.0
+
+                    for (key in sortedKeys) {
+                        val dispName = displayMap[key] ?: continue
+                        if (!isAll && !dispName.equals(selectedCustomer, ignoreCase = true)) continue
+
+                        val op = if (key == "cash") {
+                            0.0
+                        } else {
+                            ((masterOpMap[key] ?: 0.0) + (prevSales[key] ?: 0.0) - (prevInc[key] ?: 0.0) - (prevDisc[key] ?: 0.0)).coerceAtLeast(0.0)
+                        }
+                        val sal = daySales[key] ?: 0.0
+                        val inc = dayInc[key] ?: 0.0
+                        val disc = dayDisc[key] ?: 0.0
+                        val cl = if (key == "cash") {
+                            0.0
+                        } else {
+                            (op + sal - inc - disc).coerceAtLeast(0.0)
+                        }
+
+                        if (isAll && op == 0.0 && sal == 0.0 && inc == 0.0 && disc == 0.0 && cl == 0.0) continue
+
+                        outRows.add(
+                            CustomerOutRow(
+                                customerName = dispName,
+                                phone = phoneMap[key] ?: "",
+                                opBal = op,
+                                todaySales = sal,
+                                todayIncome = inc,
+                                todayDiscount = disc,
+                                closingBal = cl
+                            )
+                        )
+
+                        grandOp += op
+                        grandSal += sal
+                        grandInc += inc
+                        grandDisc += disc
+                        grandCl += cl
+                    }
+
+                    llGridRowsContainer.removeAllViews()
+                    if (outRows.isEmpty()) {
+                        llGridRowsContainer.addView(TextView(this).apply {
+                            text = "No customer outstanding records found."
+                            textSize = 13f
+                            setTextColor(textMuted)
+                            setPadding(dp(12), dp(16), dp(12), dp(16))
+                        })
+                    } else {
+                        outRows.forEachIndexed { idx, r ->
+                            llGridRowsContainer.addView(buildCustomerOutDataRow(r, idx))
+                            llGridRowsContainer.addView(View(this).apply {
+                                setBackgroundColor(borderGray)
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    dp(1)
+                                )
+                            })
+                        }
+                        llGridRowsContainer.addView(
+                            buildCustomerOutTotalRow(grandOp, grandSal, grandInc, grandDisc, grandCl)
+                        )
+                    }
+
+                    tvSummaryOpening.text = fmtMoney(grandOp)
+                    tvSummarySalesOrPur.text = fmtMoney(grandSal)
+                    tvSummaryReceivedOrPaid.text = fmtMoney(grandInc + grandDisc)
+                    tvSummaryClosing.text = fmtMoney(grandCl)
+
+                    buildCustomerOutPdfHtml(
+                        selectedCustomer = selectedCustomer,
+                        rows = outRows,
+                        grandOp = grandOp,
+                        grandSal = grandSal,
+                        grandInc = grandInc,
+                        grandDisc = grandDisc,
+                        grandCl = grandCl
+                    )
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // RENDER C: DATE-WISE PURCHASE REPORT (WITH SUPPLIER + ITEM FILTER)
+    // =========================================================================
+    private fun renderPurchaseReport(selectedSupplier: String, selectedItem: String) {
         btnSubmitReport.isEnabled = false
         llGridRowsContainer.removeAllViews()
         llGridRowsContainer.addView(TextView(this).apply {
@@ -845,7 +1602,8 @@ class ReportsHubActivity : AppCompatActivity() {
             setPadding(dp(12), dp(14), dp(12), dp(14))
         })
 
-        val isAll = selectedSupplier.equals("All Suppliers", ignoreCase = true)
+        val isAllSup = selectedSupplier.equals("All Suppliers", ignoreCase = true)
+        val isAllItems = selectedItem.equals("All Items", ignoreCase = true)
         val masterOpBal = partyOpeningBal[selectedSupplier.lowercase(Locale.getDefault())] ?: 0.0
 
         db.collection("purchases").get().addOnSuccessListener { purSnap ->
@@ -855,16 +1613,9 @@ class ReportsHubActivity : AppCompatActivity() {
             for (d in purSnap.documents) {
                 val sup = safeString(d, "supplierName", "name", "partyName")
                 if (sup.isEmpty()) continue
-                if (!isAll && !sup.equals(selectedSupplier, ignoreCase = true)) continue
+                if (!isAllSup && !sup.equals(selectedSupplier, ignoreCase = true)) continue
 
                 val (dtStr, dtMs) = parseFlexibleDate(d)
-                val fullAmt = safeDouble(d, "grandTotal", "amount")
-                if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
-                    priorPurchases += fullAmt
-                    continue
-                }
-                if (dtMs > 0L && dtMs > toDateMs) continue
-
                 val billNo = safeString(d, "billNo", "slipNo", "purchaseNo")
                 val billInt = extractNumberInt(billNo)
 
@@ -873,6 +1624,17 @@ class ReportsHubActivity : AppCompatActivity() {
                     for (entry in itemsList) {
                         val map = entry as? Map<*, *> ?: continue
                         val itmName = map["itemName"]?.toString()?.trim().orEmpty().ifEmpty { "COCONUT" }
+                        if (!isAllItems && !itmName.equals(selectedItem, ignoreCase = true)) continue
+
+                        val amt = (map["amount"] as? Number)?.toDouble()
+                            ?: safeDouble(d, "grandTotal", "amount")
+
+                        if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                            priorPurchases += amt
+                            continue
+                        }
+                        if (dtMs > 0L && dtMs > toDateMs) continue
+
                         val netKgs = (map["kgs"] as? Number)?.toDouble()
                             ?: (map["netKgs"] as? Number)?.toDouble()
                             ?: safeDouble(d, "totalKgs", "kgs")
@@ -884,8 +1646,6 @@ class ReportsHubActivity : AppCompatActivity() {
                             ?: safeDouble(d, "keethuKgs")
                         val rate = (map["ratePerKg"] as? Number)?.toDouble()
                             ?: safeDouble(d, "rate")
-                        val amt = (map["amount"] as? Number)?.toDouble()
-                            ?: safeDouble(d, "grandTotal", "amount")
                         val cocoNos = (map["coconutNos"] as? Number)?.toInt()
                             ?: (map["nos"] as? Number)?.toInt() ?: 0
                         val bags = (map["bags"] as? Number)?.toInt() ?: 0
@@ -915,12 +1675,20 @@ class ReportsHubActivity : AppCompatActivity() {
                     }
                 } else {
                     val itmName = safeString(d, "itemName").ifEmpty { "COCONUT" }
+                    if (!isAllItems && !itmName.equals(selectedItem, ignoreCase = true)) continue
+
+                    val amt = safeDouble(d, "grandTotal", "amount")
+                    if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
+                        priorPurchases += amt
+                        continue
+                    }
+                    if (dtMs > 0L && dtMs > toDateMs) continue
+
                     val netKgs = safeDouble(d, "totalKgs", "kgs", "netKgs", "qty")
                     val grossKgs = safeDouble(d, "grossKgs").let { if (it > 0.0) it else netKgs }
                     val kudumi = safeDouble(d, "kudumiKgs")
                     val keethu = safeDouble(d, "keethuKgs")
                     val rate = safeDouble(d, "rate", "ratePerKg")
-                    val amt = safeDouble(d, "grandTotal", "amount")
                     val cocoNos = safeDouble(d, "coconutNos", "totalCoconutNos", "nos").toInt()
                     val bags = safeDouble(d, "totalBags", "bags").toInt()
 
@@ -962,7 +1730,7 @@ class ReportsHubActivity : AppCompatActivity() {
                 for (pDoc in paySnap.documents) {
                     val sup = safeString(pDoc, "supplierName", "name", "partyName")
                     if (sup.isEmpty()) continue
-                    if (!isAll && !sup.equals(selectedSupplier, ignoreCase = true)) continue
+                    if (!isAllSup && !sup.equals(selectedSupplier, ignoreCase = true)) continue
 
                     val (_, dtMs) = parseFlexibleDate(pDoc)
                     val pAmt = safeDouble(pDoc, "totalSettled", "amount")
@@ -979,7 +1747,7 @@ class ReportsHubActivity : AppCompatActivity() {
 
                 if (rows.isEmpty()) {
                     llGridRowsContainer.addView(TextView(this).apply {
-                        text = "No purchase records found for selected date & supplier."
+                        text = "No purchase records found for selected date, supplier & item."
                         textSize = 13f
                         setTextColor(textMuted)
                         setPadding(dp(12), dp(16), dp(12), dp(16))
@@ -1015,18 +1783,32 @@ class ReportsHubActivity : AppCompatActivity() {
                     )
                 }
 
-                val effectiveOpening = (masterOpBal + priorPurchases - priorPaid).coerceAtLeast(0.0)
-                val closingPayable = (effectiveOpening + sumAmt - totalPaid).coerceAtLeast(0.0)
+                val effectiveOpening = if (!isAllItems) 0.0 else (masterOpBal + priorPurchases - priorPaid).coerceAtLeast(0.0)
+                val closingPayable = if (!isAllItems) sumAmt else (effectiveOpening + sumAmt - totalPaid).coerceAtLeast(0.0)
                 tvSummaryOpening.text = fmtMoney(effectiveOpening)
                 tvSummarySalesOrPur.text = fmtMoney(sumAmt)
-                tvSummaryReceivedOrPaid.text = fmtMoney(totalPaid)
+                tvSummaryReceivedOrPaid.text = fmtMoney(if (!isAllItems) 0.0 else totalPaid)
                 tvSummaryClosing.text = fmtMoney(closingPayable)
+
+                buildPurchasePdfHtml(
+                    selectedSupplier = selectedSupplier,
+                    selectedItem = selectedItem,
+                    rows = rows,
+                    opBal = effectiveOpening,
+                    purTot = sumAmt,
+                    paidTot = if (!isAllItems) 0.0 else totalPaid,
+                    clBal = closingPayable,
+                    sumGross = sumGross,
+                    sumKudumi = sumKudumi,
+                    sumKeethu = sumKeethu,
+                    sumNetKgs = sumNetKgs
+                )
             }
         }
     }
 
     // =========================================================================
-    // RENDER 2: CUSTOMER LEDGER STATEMENT (EXACT OPENING & CLOSING BALANCE)
+    // RENDER D: CUSTOMER LEDGER STATEMENT (EXACT OPENING & CLOSING BALANCE)
     // =========================================================================
     private fun renderCustomerLedgerStatement(selectedParty: String) {
         btnSubmitReport.isEnabled = false
@@ -1039,7 +1821,8 @@ class ReportsHubActivity : AppCompatActivity() {
         })
 
         val isAll = selectedParty.equals("All Customers", ignoreCase = true)
-        val masterOpBal = partyOpeningBal[selectedParty.lowercase(Locale.getDefault())] ?: 0.0
+        val isCashParty = selectedParty.equals("Cash", ignoreCase = true)
+        val masterOpBal = if (isCashParty) 0.0 else (partyOpeningBal[selectedParty.lowercase(Locale.getDefault())] ?: 0.0)
 
         db.collection("sales").get().addOnSuccessListener { salSnap ->
             val rows = ArrayList<CustomerGridRow>()
@@ -1047,9 +1830,9 @@ class ReportsHubActivity : AppCompatActivity() {
             var priorBillPaid = 0.0
 
             for (d in salSnap.documents) {
-                val cust = safeString(d, "customerName", "name", "partyName")
-                if (cust.isEmpty()) continue
-                if (!isAll && !cust.equals(selectedParty, ignoreCase = true)) continue
+                val rawCust = safeString(d, "customerName", "name", "partyName").ifEmpty { "Cash" }
+                val rowIsCash = rawCust.equals("Cash", ignoreCase = true)
+                if (!isAll && !rawCust.equals(selectedParty, ignoreCase = true)) continue
 
                 val (dtStr, dtMs) = parseFlexibleDate(d)
                 val billNo = safeString(d, "billNo", "salesNo", "invoiceNo")
@@ -1062,7 +1845,13 @@ class ReportsHubActivity : AppCompatActivity() {
                 var gpay = safeDouble(d, "gpay", "gpayAmt", "upi", "upiAmount")
                 var credit = safeDouble(d, "credit", "creditAmt", "creditAmount", "balance")
 
-                if (cash == 0.0 && gpay == 0.0 && credit == 0.0 && amt > 0.0) {
+                if (rowIsCash) {
+                    credit = 0.0
+                    if (cash <= 0.0 && gpay <= 0.0 && amt > 0.0) {
+                        val mode = safeString(d, "paymentMode", "payMode", "paymentTag").uppercase(Locale.getDefault())
+                        if (mode.contains("GPAY") || mode.contains("UPI")) gpay = amt else cash = amt
+                    }
+                } else if (cash == 0.0 && gpay == 0.0 && credit == 0.0 && amt > 0.0) {
                     val mode = safeString(d, "paymentMode", "payMode", "paymentTag").uppercase(Locale.getDefault())
                     when {
                         mode.contains("GPAY") || mode.contains("UPI") -> gpay = amt
@@ -1072,11 +1861,20 @@ class ReportsHubActivity : AppCompatActivity() {
                 }
 
                 if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
-                    priorSales += amt
-                    priorBillPaid += (cash + gpay)
+                    if (!rowIsCash) {
+                        priorSales += amt
+                        priorBillPaid += (cash + gpay)
+                    }
                     continue
                 }
                 if (dtMs > 0L && dtMs > toDateMs) continue
+
+                val cashPerson = safeString(d, "cashPersonName", "personName")
+                val displayCust = if (rowIsCash && cashPerson.isNotEmpty()) {
+                    "Cash ($cashPerson)"
+                } else {
+                    rawCust
+                }
 
                 rows.add(
                     CustomerGridRow(
@@ -1084,7 +1882,7 @@ class ReportsHubActivity : AppCompatActivity() {
                         dateMs = dtMs,
                         salesNoStr = billNo,
                         salesNoInt = billInt,
-                        customerName = cust,
+                        customerName = displayCust,
                         qty = qty,
                         rate = rate,
                         amount = amt,
@@ -1102,7 +1900,6 @@ class ReportsHubActivity : AppCompatActivity() {
                 var periodDiscount = 0.0
 
                 for (d in recSnap.documents) {
-                    // Skip auto-generated cash/gpay bill receipts so bill-level cash/gpay isn't deducted twice
                     if (isAutoSaleReceipt(d)) continue
 
                     val cust = safeString(d, "customerName", "partyName", "name")
@@ -1114,7 +1911,9 @@ class ReportsHubActivity : AppCompatActivity() {
                     val disc = safeDouble(d, "discount")
 
                     if (fromDateMs > 0L && dtMs > 0L && dtMs < fromDateMs) {
-                        priorSeparateReceipts += (amt + disc)
+                        if (!cust.equals("Cash", ignoreCase = true)) {
+                            priorSeparateReceipts += (amt + disc)
+                        }
                         continue
                     }
                     if (dtMs > 0L && dtMs > toDateMs) continue
@@ -1189,15 +1988,496 @@ class ReportsHubActivity : AppCompatActivity() {
                     )
                 }
 
-                val effectiveOpening = (masterOpBal + priorSales - priorBillPaid - priorSeparateReceipts).coerceAtLeast(0.0)
+                val effectiveOpening = if (isCashParty) {
+                    0.0
+                } else {
+                    (masterOpBal + priorSales - priorBillPaid - priorSeparateReceipts).coerceAtLeast(0.0)
+                }
                 val totalPaid = sumCash + sumGpay
-                val closingBal = (effectiveOpening + sumAmt - totalPaid - periodDiscount).coerceAtLeast(0.0)
+                val closingBal = if (isCashParty) {
+                    0.0
+                } else {
+                    (effectiveOpening + sumAmt - totalPaid - periodDiscount).coerceAtLeast(0.0)
+                }
 
                 tvSummaryOpening.text = fmtMoney(effectiveOpening)
                 tvSummarySalesOrPur.text = fmtMoney(sumAmt)
                 tvSummaryReceivedOrPaid.text = fmtMoney(totalPaid)
                 tvSummaryClosing.text = fmtMoney(closingBal)
+
+                buildCustomerPdfHtml(
+                    selectedParty = selectedParty,
+                    rows = rows,
+                    opBal = effectiveOpening,
+                    salesTot = sumAmt,
+                    paidTot = totalPaid,
+                    clBal = closingBal,
+                    sumQty = sumQty,
+                    sumCash = sumCash,
+                    sumGpay = sumGpay,
+                    sumCredit = sumCredit
+                )
             }
         }
+    }
+
+    // =========================================================================
+    // A4 PDF HTML BUILDERS & PRINT / EXPORT HANDLER
+    // =========================================================================
+    private fun buildSupplierSummaryPdfHtml(
+        selectedSupplier: String,
+        rows: List<SupplierSummaryRow>,
+        grandOp: Double,
+        grandLoads: Int,
+        grandKgs: Double,
+        grandPur: Double,
+        grandPaid: Double,
+        grandCl: Double
+    ) {
+        val fromStr = etFromDate.text.toString()
+        val toStr = etToDate.text.toString()
+        val bodyHtml = StringBuilder()
+
+        if (rows.isEmpty()) {
+            bodyHtml.append("<tr><td colspan='8' style='text-align:center;'>No supplier records found</td></tr>")
+        } else {
+            for (r in rows) {
+                bodyHtml.append(
+                    "<tr>" +
+                        "<td class='l'>${r.supplierName}</td>" +
+                        "<td>${fmtMoney(r.opBal)}</td>" +
+                        "<td class='c'>${r.billCount}</td>" +
+                        "<td>${fmtQty(r.totalNetKgs)}</td>" +
+                        "<td>${fmtMoney(r.avgRate)}</td>" +
+                        "<td>${fmtMoney(r.purchaseAmt)}</td>" +
+                        "<td>${fmtMoney(r.paidAmt)}</td>" +
+                        "<td style='font-weight:bold;'>${fmtMoney(r.closingBal)}</td>" +
+                        "</tr>"
+                )
+            }
+            val totAvg = if (grandKgs > 0.005) grandPur / grandKgs else 0.0
+            bodyHtml.append(
+                "<tr class='tot'>" +
+                    "<td class='l'>GRAND TOTAL</td>" +
+                    "<td>${fmtMoney(grandOp)}</td>" +
+                    "<td class='c'>$grandLoads</td>" +
+                    "<td>${fmtQty(grandKgs)}</td>" +
+                    "<td>${fmtMoney(totAvg)}</td>" +
+                    "<td>${fmtMoney(grandPur)}</td>" +
+                    "<td>${fmtMoney(grandPaid)}</td>" +
+                    "<td>${fmtMoney(grandCl)}</td>" +
+                    "</tr>"
+            )
+        }
+
+        lastGeneratedPdfHtml = """
+            <html>
+            <head>
+            <style>
+                * { box-sizing: border-box; }
+                @page { size: A4 portrait; margin: 5mm; }
+                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 11px; }
+                .center { text-align: center; }
+                h1 { font-size: 19px; margin: 0; }
+                h2 { font-size: 12px; margin: 2px 0; }
+                h3 { font-size: 14px; margin: 4px 0 6px 0; text-decoration: underline; }
+                .meta { width: 100%; margin-bottom: 6px; font-weight: bold; font-size: 11.5px; }
+                .meta td { border: none; padding: 2px 0; }
+                table.grid { width: 100%; border-collapse: collapse; font-size: 11px; }
+                table.grid th, table.grid td { border: 1px solid #000; padding: 5px 4px; text-align: right; }
+                table.grid th { background: #E0E0E0; text-align: center; font-weight: bold; }
+                td.l { text-align: left !important; font-weight: bold; }
+                td.c { text-align: center !important; }
+                tr.tot td { background: #DBEAFE; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+            </style>
+            </head>
+            <body>
+                <div class="center">
+                    <h1>THIRUVENI COCONUTS</h1>
+                    <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
+                    <h3>SUPPLIER LEDGER SUMMARY</h3>
+                </div>
+                <table class="meta">
+                    <tr>
+                        <td style="text-align:left;">SUPPLIER: $selectedSupplier</td>
+                        <td style="text-align:right;">PERIOD: $fromStr to $toStr</td>
+                    </tr>
+                </table>
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Supplier Name</th>
+                            <th>Op. Bal</th>
+                            <th>Loads</th>
+                            <th>Net Kgs</th>
+                            <th>Avg Rate</th>
+                            <th>Purchase Amt</th>
+                            <th>Paid Amt</th>
+                            <th>Closing Bal</th>
+                        </tr>
+                    </thead>
+                    <tbody>$bodyHtml</tbody>
+                </table>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun buildCustomerOutPdfHtml(
+        selectedCustomer: String,
+        rows: List<CustomerOutRow>,
+        grandOp: Double,
+        grandSal: Double,
+        grandInc: Double,
+        grandDisc: Double,
+        grandCl: Double
+    ) {
+        val asOnStr = etFromDate.text.toString()
+        val bodyHtml = StringBuilder()
+
+        if (rows.isEmpty()) {
+            bodyHtml.append("<tr><td colspan='7' style='text-align:center;'>No customer records found</td></tr>")
+        } else {
+            for (r in rows) {
+                bodyHtml.append(
+                    "<tr>" +
+                        "<td class='l'>${r.customerName}</td>" +
+                        "<td>${fmtMoney(r.opBal)}</td>" +
+                        "<td>${fmtMoney(r.todaySales)}</td>" +
+                        "<td>${fmtMoney(r.todayIncome)}</td>" +
+                        "<td>${fmtMoney(r.todayDiscount)}</td>" +
+                        "<td style='font-weight:bold;'>${fmtMoney(r.closingBal)}</td>" +
+                        "<td class='c'>${r.phone.ifEmpty { "-" }}</td>" +
+                        "</tr>"
+                )
+            }
+            bodyHtml.append(
+                "<tr class='tot'>" +
+                    "<td class='l'>GRAND TOTAL</td>" +
+                    "<td>${fmtMoney(grandOp)}</td>" +
+                    "<td>${fmtMoney(grandSal)}</td>" +
+                    "<td>${fmtMoney(grandInc)}</td>" +
+                    "<td>${fmtMoney(grandDisc)}</td>" +
+                    "<td>${fmtMoney(grandCl)}</td>" +
+                    "<td class='c'>-</td>" +
+                    "</tr>"
+            )
+        }
+
+        lastGeneratedPdfHtml = """
+            <html>
+            <head>
+            <style>
+                * { box-sizing: border-box; }
+                @page { size: A4 portrait; margin: 5mm; }
+                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 11px; }
+                .center { text-align: center; }
+                h1 { font-size: 19px; margin: 0; }
+                h2 { font-size: 12px; margin: 2px 0; }
+                h3 { font-size: 14px; margin: 4px 0 6px 0; text-decoration: underline; }
+                .meta { width: 100%; margin-bottom: 6px; font-weight: bold; font-size: 11.5px; }
+                .meta td { border: none; padding: 2px 0; }
+                table.grid { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+                table.grid th, table.grid td { border: 1px solid #000; padding: 5px 4px; text-align: right; }
+                table.grid th { background: #E0E0E0; text-align: center; font-weight: bold; }
+                td.l { text-align: left !important; font-weight: bold; }
+                td.c { text-align: center !important; }
+                tr.tot td { background: #DBEAFE; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+            </style>
+            </head>
+            <body>
+                <div class="center">
+                    <h1>THIRUVENI COCONUTS</h1>
+                    <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
+                    <h3>CUSTOMER OUTSTANDING REPORT</h3>
+                </div>
+                <table class="meta">
+                    <tr>
+                        <td style="text-align:left;">CUSTOMER: $selectedCustomer</td>
+                        <td style="text-align:right;">AS ON DATE: $asOnStr</td>
+                    </tr>
+                </table>
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Customer Name</th>
+                            <th>Op. Bal</th>
+                            <th>Sales</th>
+                            <th>Income</th>
+                            <th>Discount</th>
+                            <th>Cl. Bal</th>
+                            <th>Phone No</th>
+                        </tr>
+                    </thead>
+                    <tbody>$bodyHtml</tbody>
+                </table>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun buildCustomerPdfHtml(
+        selectedParty: String,
+        rows: List<CustomerGridRow>,
+        opBal: Double,
+        salesTot: Double,
+        paidTot: Double,
+        clBal: Double,
+        sumQty: Double,
+        sumCash: Double,
+        sumGpay: Double,
+        sumCredit: Double
+    ) {
+        val fromStr = etFromDate.text.toString()
+        val toStr = etToDate.text.toString()
+        val bodyHtml = StringBuilder()
+
+        if (rows.isEmpty()) {
+            bodyHtml.append("<tr><td colspan='9' style='text-align:center;'>No records found</td></tr>")
+        } else {
+            for (r in rows) {
+                val qtyTxt = if (r.isReceiptOnly) "-" else fmtQty(r.qty)
+                val rateTxt = if (r.isReceiptOnly) "-" else fmtMoney(r.rate)
+                bodyHtml.append(
+                    "<tr>" +
+                        "<td class='l'>${r.dateStr}</td>" +
+                        "<td class='c'>${r.salesNoStr.ifEmpty { "-" }}</td>" +
+                        "<td class='l'>${r.customerName}</td>" +
+                        "<td>$qtyTxt</td>" +
+                        "<td>$rateTxt</td>" +
+                        "<td>${fmtMoney(r.amount)}</td>" +
+                        "<td>${fmtMoney(r.cash)}</td>" +
+                        "<td>${fmtMoney(r.gpay)}</td>" +
+                        "<td style='font-weight:bold;'>${fmtMoney(r.credit)}</td>" +
+                        "</tr>"
+                )
+            }
+            bodyHtml.append(
+                "<tr class='tot'>" +
+                    "<td colspan='3' class='l'>GRAND TOTAL</td>" +
+                    "<td>${fmtQty(sumQty)}</td>" +
+                    "<td>-</td>" +
+                    "<td>${fmtMoney(salesTot)}</td>" +
+                    "<td>${fmtMoney(sumCash)}</td>" +
+                    "<td>${fmtMoney(sumGpay)}</td>" +
+                    "<td>${fmtMoney(sumCredit)}</td>" +
+                    "</tr>"
+            )
+        }
+
+        lastGeneratedPdfHtml = """
+            <html>
+            <head>
+            <style>
+                * { box-sizing: border-box; }
+                @page { size: A4 portrait; margin: 5mm; }
+                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 11px; }
+                .center { text-align: center; }
+                h1 { font-size: 19px; margin: 0; }
+                h2 { font-size: 12px; margin: 2px 0; }
+                h3 { font-size: 14px; margin: 4px 0 6px 0; text-decoration: underline; }
+                .meta { width: 100%; margin-bottom: 6px; font-weight: bold; font-size: 11.5px; }
+                .meta td { border: none; padding: 2px 0; }
+                .sum-box { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+                .sum-box th, .sum-box td { border: 1px solid #000; padding: 5px; text-align: center; }
+                .sum-box th { background: #E2E8F0; font-size: 10.5px; }
+                .sum-box td { font-size: 12.5px; font-weight: bold; }
+                table.grid { width: 100%; border-collapse: collapse; font-size: 11px; }
+                table.grid th, table.grid td { border: 1px solid #000; padding: 4.5px 4px; text-align: right; }
+                table.grid th { background: #E0E0E0; text-align: center; font-weight: bold; }
+                td.l { text-align: left !important; }
+                td.c { text-align: center !important; }
+                tr.tot td { background: #DBEAFE; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+            </style>
+            </head>
+            <body>
+                <div class="center">
+                    <h1>THIRUVENI COCONUTS</h1>
+                    <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
+                    <h3>CUSTOMER LEDGER STATEMENT</h3>
+                </div>
+                <table class="meta">
+                    <tr>
+                        <td style="text-align:left;">CUSTOMER: $selectedParty</td>
+                        <td style="text-align:right;">PERIOD: $fromStr to $toStr</td>
+                    </tr>
+                </table>
+                <table class="sum-box">
+                    <tr>
+                        <th>OPENING BALANCE</th>
+                        <th>TOTAL SALES</th>
+                        <th>TOTAL CASH + GPAY</th>
+                        <th>CLOSING BALANCE</th>
+                    </tr>
+                    <tr>
+                        <td>Rs. ${fmtMoney(opBal)}</td>
+                        <td>Rs. ${fmtMoney(salesTot)}</td>
+                        <td>Rs. ${fmtMoney(paidTot)}</td>
+                        <td>Rs. ${fmtMoney(clBal)}</td>
+                    </tr>
+                </table>
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Sales No</th>
+                            <th>Name</th>
+                            <th>Qty</th>
+                            <th>Rate</th>
+                            <th>Amount</th>
+                            <th>Cash</th>
+                            <th>GPay</th>
+                            <th>Credit</th>
+                        </tr>
+                    </thead>
+                    <tbody>$bodyHtml</tbody>
+                </table>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun buildPurchasePdfHtml(
+        selectedSupplier: String,
+        selectedItem: String,
+        rows: List<PurchaseGridRow>,
+        opBal: Double,
+        purTot: Double,
+        paidTot: Double,
+        clBal: Double,
+        sumGross: Double,
+        sumKudumi: Double,
+        sumKeethu: Double,
+        sumNetKgs: Double
+    ) {
+        val fromStr = etFromDate.text.toString()
+        val toStr = etToDate.text.toString()
+        val bodyHtml = StringBuilder()
+
+        if (rows.isEmpty()) {
+            bodyHtml.append("<tr><td colspan='10' style='text-align:center;'>No purchase records found</td></tr>")
+        } else {
+            for (r in rows) {
+                bodyHtml.append(
+                    "<tr>" +
+                        "<td class='l'>${r.dateStr}</td>" +
+                        "<td class='l'>${r.supplierName}</td>" +
+                        "<td class='l'>${r.itemName}</td>" +
+                        "<td class='c'>${r.nosOrBagsStr}</td>" +
+                        "<td>${fmtQty(r.grossQty)}</td>" +
+                        "<td>${fmtQty(r.kudumi)}</td>" +
+                        "<td>${fmtQty(r.keethu)}</td>" +
+                        "<td>${fmtQty(r.netKgs)}</td>" +
+                        "<td>${fmtMoney(r.rate)}</td>" +
+                        "<td style='font-weight:bold;'>${fmtMoney(r.amount)}</td>" +
+                        "</tr>"
+                )
+            }
+            bodyHtml.append(
+                "<tr class='tot'>" +
+                    "<td colspan='4' class='l'>GRAND TOTAL</td>" +
+                    "<td>${fmtQty(sumGross)}</td>" +
+                    "<td>${fmtQty(sumKudumi)}</td>" +
+                    "<td>${fmtQty(sumKeethu)}</td>" +
+                    "<td>${fmtQty(sumNetKgs)}</td>" +
+                    "<td>-</td>" +
+                    "<td>${fmtMoney(purTot)}</td>" +
+                    "</tr>"
+            )
+        }
+
+        lastGeneratedPdfHtml = """
+            <html>
+            <head>
+            <style>
+                * { box-sizing: border-box; }
+                @page { size: A4 portrait; margin: 5mm; }
+                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 10.5px; }
+                .center { text-align: center; }
+                h1 { font-size: 19px; margin: 0; }
+                h2 { font-size: 12px; margin: 2px 0; }
+                h3 { font-size: 14px; margin: 4px 0 6px 0; text-decoration: underline; }
+                .meta { width: 100%; margin-bottom: 6px; font-weight: bold; font-size: 11px; }
+                .meta td { border: none; padding: 2px 0; }
+                .sum-box { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+                .sum-box th, .sum-box td { border: 1px solid #000; padding: 5px; text-align: center; }
+                .sum-box th { background: #E2E8F0; font-size: 10px; }
+                .sum-box td { font-size: 12px; font-weight: bold; }
+                table.grid { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+                table.grid th, table.grid td { border: 1px solid #000; padding: 4px 3px; text-align: right; }
+                table.grid th { background: #E0E0E0; text-align: center; font-weight: bold; }
+                td.l { text-align: left !important; }
+                td.c { text-align: center !important; }
+                tr.tot td { background: #DBEAFE; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+            </style>
+            </head>
+            <body>
+                <div class="center">
+                    <h1>THIRUVENI COCONUTS</h1>
+                    <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
+                    <h3>PURCHASE REPORT (DATE-WISE)</h3>
+                </div>
+                <table class="meta">
+                    <tr>
+                        <td style="text-align:left;">SUPPLIER: $selectedSupplier  |  ITEM: $selectedItem</td>
+                        <td style="text-align:right;">PERIOD: $fromStr to $toStr</td>
+                    </tr>
+                </table>
+                <table class="sum-box">
+                    <tr>
+                        <th>OPENING</th>
+                        <th>TOTAL PURCHASE</th>
+                        <th>PAID AMOUNT</th>
+                        <th>PAYABLE BALANCE</th>
+                    </tr>
+                    <tr>
+                        <td>Rs. ${fmtMoney(opBal)}</td>
+                        <td>Rs. ${fmtMoney(purTot)}</td>
+                        <td>Rs. ${fmtMoney(paidTot)}</td>
+                        <td>Rs. ${fmtMoney(clBal)}</td>
+                    </tr>
+                </table>
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Supplier</th>
+                            <th>Item</th>
+                            <th>Nos/Bags</th>
+                            <th>Qty</th>
+                            <th>Kudumi</th>
+                            <th>Keethu</th>
+                            <th>Net Kgs</th>
+                            <th>Rate</th>
+                            <th>Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>$bodyHtml</tbody>
+                </table>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun exportReportToA4Pdf() {
+        if (lastGeneratedPdfHtml.isEmpty()) {
+            Toast.makeText(this, "Please tap SUBMIT first to generate report", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val docName = "${activeReportType}_${etFromDate.text}"
+
+        printWebView = WebView(this)
+        printWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val printAdapter = printWebView.createPrintDocumentAdapter(docName)
+                val builder = PrintAttributes.Builder()
+                builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                builder.setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                printManager.print(docName, printAdapter, builder.build())
+            }
+        }
+        printWebView.loadDataWithBaseURL(null, lastGeneratedPdfHtml, "text/HTML", "UTF-8", null)
+        Toast.makeText(this, "Preparing A4 PDF Export...", Toast.LENGTH_SHORT).show()
     }
 }
