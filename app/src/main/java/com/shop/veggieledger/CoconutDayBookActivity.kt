@@ -29,7 +29,8 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 
 class CoconutDayBookActivity : AppCompatActivity() {
@@ -82,21 +83,70 @@ class CoconutDayBookActivity : AppCompatActivity() {
         }
     }
 
-    private fun safeDouble(doc: DocumentSnapshot, field: String): Double {
-        val raw = doc.get(field) ?: return 0.0
-        return when (raw) {
-            is Number -> raw.toDouble()
-            is String -> raw.trim().toDoubleOrNull() ?: 0.0
-            else -> 0.0
+    private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
+        for (k in keys) {
+            val raw = doc.get(k) ?: continue
+            when (raw) {
+                is Number -> return raw.toDouble()
+                is String -> {
+                    val d = raw.trim().replace("₹", "").replace(",", "").toDoubleOrNull()
+                    if (d != null) return d
+                }
+            }
         }
+        return 0.0
     }
 
-    private fun safeString(doc: DocumentSnapshot, field: String, defaultVal: String = ""): String {
-        return doc.get(field)?.toString()?.trim() ?: defaultVal
+    private fun safeString(doc: DocumentSnapshot, vararg keys: String): String {
+        for (k in keys) {
+            val s = doc.get(k)?.toString()?.trim()
+            if (!s.isNullOrEmpty() && !s.equals("null", ignoreCase = true)) return s
+        }
+        return ""
+    }
+
+    private fun normName(raw: String): String {
+        return raw.trim().replace("\\s+".toRegex(), " ").lowercase(Locale.getDefault())
+    }
+
+    private fun baseAliasKey(raw: String): String {
+        return raw.substringBefore("(").trim().replace("\\s+".toRegex(), " ").lowercase(Locale.getDefault())
     }
 
     private fun fmt(v: Double): String {
-        return if (abs(v) < 0.005) "0.00" else String.format(Locale.getDefault(), "%.2f", v)
+        return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%.2f", v)
+    }
+
+    private fun extractYmd(doc: DocumentSnapshot): Int {
+        val rawDate = doc.get("date") ?: doc.get("salesDate") ?: doc.get("billDate")
+        if (rawDate is Number) {
+            return numericDateToYmd(rawDate.toLong())
+        }
+        val str = safeString(doc, "date", "salesDate", "billDate")
+        if (str.isEmpty()) return -1
+        val asLong = str.toLongOrNull()
+        if (asLong != null) return numericDateToYmd(asLong)
+        return dateToYmd(str)
+    }
+
+    private fun numericDateToYmd(num: Long): Int {
+        if (num in 30000..70000) {
+            val baseCal = Calendar.getInstance().apply {
+                clear()
+                set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                add(Calendar.DAY_OF_YEAR, num.toInt())
+            }
+            return (baseCal.get(Calendar.YEAR) * 10000) +
+                ((baseCal.get(Calendar.MONTH) + 1) * 100) +
+                baseCal.get(Calendar.DAY_OF_MONTH)
+        }
+        val ms = when {
+            num > 100000000000L -> num
+            num > 1000000000L -> num * 1000L
+            else -> return -1
+        }
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        return (c.get(Calendar.YEAR) * 10000) + ((c.get(Calendar.MONTH) + 1) * 100) + c.get(Calendar.DAY_OF_MONTH)
     }
 
     private fun dateToYmd(dateStr: String): Int {
@@ -108,6 +158,14 @@ class CoconutDayBookActivity : AppCompatActivity() {
         val p2 = parts[2].trim().toIntOrNull() ?: return -1
         return if (p0 > 1000) (p0 * 10000) + (p1 * 100) + p2
         else ((if (p2 < 100) 2000 + p2 else p2) * 10000) + (p1 * 100) + p0
+    }
+
+    private fun isAutoSaleReceipt(doc: DocumentSnapshot): Boolean {
+        if (doc.getBoolean("isAutoCashSaleReceipt") == true) return true
+        val src = safeString(doc, "source")
+        if (src.equals("AUTO_SALES", ignoreCase = true)) return true
+        val rNo = safeString(doc, "receiptNo", "id").uppercase(Locale.getDefault())
+        return rNo.startsWith("AUTO-") || rNo.startsWith("REC-SAL-")
     }
 
     private fun buildUi() {
@@ -249,7 +307,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         }
         val singleItem = safeString(doc, "itemName")
         if (singleItem.equals("Coconut", ignoreCase = true)) {
-            return safeDouble(doc, "grandTotal")
+            return safeDouble(doc, "grandTotal", "amount")
         }
         return 0.0
     }
@@ -368,9 +426,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         return if (parts.isNotEmpty()) {
             stripRedundantIncomePrefix(parts.joinToString(" "))
         } else {
-            val rawCat = safeString(doc, "category")
-                .ifEmpty { safeString(doc, "account") }
-                .ifEmpty { safeString(doc, "accountName") }
+            val rawCat = safeString(doc, "category", "account", "accountName")
             stripRedundantIncomePrefix(rawCat)
         }
     }
@@ -396,6 +452,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
                         val coconutBillNos = HashSet<String>()
                         val coconutCustomerIds = HashSet<String>()
                         val coconutCustomerNames = HashSet<String>()
+                        val coconutBaseAliases = HashSet<String>()
 
                         for (sDoc in salSnap.documents) {
                             if (isCoconutSaleDoc(sDoc)) {
@@ -404,9 +461,15 @@ class CoconutDayBookActivity : AppCompatActivity() {
                                 coconutBillNos.add(sDoc.id.lowercase(Locale.getDefault()))
 
                                 val cid = safeString(sDoc, "customerId")
-                                val cname = safeString(sDoc, "customerName").lowercase(Locale.getDefault())
+                                val cname = safeString(sDoc, "customerName", "name", "partyName")
                                 if (cid.isNotEmpty()) coconutCustomerIds.add(cid)
-                                if (cname.isNotEmpty()) coconutCustomerNames.add(cname)
+                                if (cname.isNotEmpty()) {
+                                    coconutCustomerNames.add(normName(cname))
+                                    val bAlias = baseAliasKey(cname)
+                                    if (bAlias.isNotEmpty() && bAlias != "cash") {
+                                        coconutBaseAliases.add(bAlias)
+                                    }
+                                }
                             }
                         }
 
@@ -416,20 +479,19 @@ class CoconutDayBookActivity : AppCompatActivity() {
 
                         val collectionTree = LinkedHashMap<String, ArrayList<TreeEntry>>()
                         collectionTree["Credit Bill Received by Cash"] = arrayListOf()
+                        collectionTree["Credit Bill Received by GPay / Bank"] = arrayListOf()
                         collectionTree["Other Incomes"] = arrayListOf()
 
-                        // 1. Cash Sales (Coconut) — total only (no TreeView)
+                        // 1. Cash Sales (Coconut)
                         for (sDoc in salSnap.documents) {
                             val cocoAmt = getCoconutAmountFromSaleDoc(sDoc)
                             if (cocoAmt <= 0.0) continue
 
-                            val dYmd = dateToYmd(safeString(sDoc, "date"))
-                            val mode = safeString(sDoc, "payMode", "Credit")
-                            val grandTot = safeDouble(sDoc, "grandTotal")
-                            val storedCash = safeDouble(sDoc, "cash")
-                                .let { if (it > 0.0) it else safeDouble(sDoc, "cashAmount") }
-                            val storedGpay = safeDouble(sDoc, "gpay")
-                                .let { if (it > 0.0) it else safeDouble(sDoc, "gpayAmount") }
+                            val dYmd = extractYmd(sDoc)
+                            val mode = safeString(sDoc, "paymentMode", "payMode").ifEmpty { "Credit" }
+                            val grandTot = safeDouble(sDoc, "grandTotal", "amount")
+                            val storedCash = safeDouble(sDoc, "cash", "cashAmount", "cashAmt")
+                            val storedGpay = safeDouble(sDoc, "gpay", "gpayAmount", "gpayAmt")
 
                             val rawCashIn = when {
                                 storedCash > 0.0 -> storedCash
@@ -448,29 +510,32 @@ class CoconutDayBookActivity : AppCompatActivity() {
                             }
                         }
 
-                        // 2. Credit Bill Received by Cash (exclude direct Cash Sales auto-receipts)
+                        // 2. Credit Bill Received (Includes Cash AND GPay/Bank receipts; matches customer aliases)
                         for (rDoc in recSnap.documents) {
-                            val src = safeString(rDoc, "source")
-                            if (src.equals("AUTO_SALES", ignoreCase = true)) continue
+                            if (isAutoSaleReceipt(rDoc)) continue
 
-                            val rNo = safeString(rDoc, "receiptNo", rDoc.id)
-                            if (rNo.startsWith("REC-SAL-", ignoreCase = true)) continue
-
-                            val dYmd = dateToYmd(safeString(rDoc, "date"))
-                            val amt = safeDouble(rDoc, "amount")
+                            val dYmd = extractYmd(rDoc)
+                            val amt = safeDouble(rDoc, "amount", "paidAmount")
                             if (amt <= 0.0) continue
 
-                            val mode = safeString(rDoc, "payMode", "Cash")
-                            if (!mode.equals("Cash", ignoreCase = true)) continue
+                            val mode = safeString(rDoc, "payMode", "paymentMode", "mode").ifEmpty { "Cash" }
+                            val isGpayOrBank = mode.contains("GPay", ignoreCase = true) ||
+                                mode.contains("UPI", ignoreCase = true) ||
+                                mode.contains("Bank", ignoreCase = true)
 
                             val cid = safeString(rDoc, "customerId")
-                            val cname = safeString(rDoc, "customerName", "Customer")
+                            val cname = safeString(rDoc, "customerName", "name", "partyName").ifEmpty { "Customer" }
                             if (cname.equals("Cash", ignoreCase = true) || cname.startsWith("Cash ", ignoreCase = true)) {
                                 continue
                             }
 
+                            val rNo = safeString(rDoc, "receiptNo").ifEmpty { "REC" }
+                            val normCname = normName(cname)
+                            val baseCname = baseAliasKey(cname)
+
                             var matchesCoconut = (cid.isNotEmpty() && coconutCustomerIds.contains(cid)) ||
-                                (cname.isNotEmpty() && coconutCustomerNames.contains(cname.lowercase(Locale.getDefault())))
+                                coconutCustomerNames.contains(normCname) ||
+                                (baseCname.isNotEmpty() && coconutBaseAliases.contains(baseCname))
 
                             val rawAllocs = rDoc.get("billAllocations") as? List<*>
                             if (rawAllocs != null) {
@@ -484,41 +549,58 @@ class CoconutDayBookActivity : AppCompatActivity() {
                                 }
                             }
 
-                            if (!matchesCoconut && coconutCustomerIds.isNotEmpty()) continue
+                            // Fallback: if no non-coconut bills exist for this customer, include in Coconut Day Book
+                            if (!matchesCoconut && coconutCustomerNames.isNotEmpty()) {
+                                val hasAnyOtherItemSale = salSnap.documents.any { s ->
+                                    !isCoconutSaleDoc(s) && normName(safeString(s, "customerName", "name")) == normCname
+                                }
+                                if (!hasAnyOtherItemSale) {
+                                    matchesCoconut = true
+                                }
+                            }
+
+                            if (!matchesCoconut) continue
 
                             if (dYmd in 1 until targetYmd) {
-                                prevCashIn += amt
+                                if (!isGpayOrBank) {
+                                    prevCashIn += amt
+                                }
                             } else if (dYmd == targetYmd) {
-                                collectionTree["Credit Bill Received by Cash"]?.add(TreeEntry("$cname ($rNo)", "Cash", amt))
+                                if (isGpayOrBank) {
+                                    collectionTree["Credit Bill Received by GPay / Bank"]?.add(
+                                        TreeEntry("$cname ($rNo)", mode, amt)
+                                    )
+                                } else {
+                                    collectionTree["Credit Bill Received by Cash"]?.add(
+                                        TreeEntry("$cname ($rNo)", mode, amt)
+                                    )
+                                }
                             }
                         }
 
-                        // 3. Other Incomes & Category-wise Expenses (Expense + Description)
+                        // 3. Other Incomes & Category-wise Expenses
                         val expenseCategoryMap = LinkedHashMap<String, ArrayList<TreeEntry>>()
 
                         for (eDoc in expSnap.documents) {
-                            val dYmd = dateToYmd(safeString(eDoc, "date"))
-                            val type = safeString(eDoc, "type", "Expense")
-                            val rawCat = safeString(eDoc, "category")
-                                .ifEmpty { safeString(eDoc, "expenseCategory") }
-                                .ifEmpty { safeString(eDoc, "account") }
+                            val dYmd = extractYmd(eDoc)
+                            val type = safeString(eDoc, "type").ifEmpty { "Expense" }
+                            val rawCat = safeString(eDoc, "category", "expenseCategory", "account")
                             val catName = normalizeExpenseCategory(rawCat)
-                            val amt = safeDouble(eDoc, "amount").let {
-                                if (it > 0.0) it else safeDouble(eDoc, "expenseAmount")
-                            }
-                            val mode = safeString(eDoc, "payMode", "Cash")
+                            val amt = safeDouble(eDoc, "amount", "expenseAmount")
+                            val mode = safeString(eDoc, "payMode", "paymentMode").ifEmpty { "Cash" }
+                            val isCashMode = mode.equals("Cash", ignoreCase = true)
                             if (amt <= 0.0) continue
 
                             if (type.equals("Income", ignoreCase = true)) {
                                 if (dYmd in 1 until targetYmd) {
-                                    prevCashIn += amt
+                                    if (isCashMode) prevCashIn += amt
                                 } else if (dYmd == targetYmd) {
                                     val incLabel = formatIncomeCategoryAndDescription(eDoc)
                                     collectionTree["Other Incomes"]?.add(TreeEntry(incLabel, mode, amt))
                                 }
                             } else {
                                 if (dYmd in 1 until targetYmd) {
-                                    prevCashOut += amt
+                                    if (isCashMode) prevCashOut += amt
                                 } else if (dYmd == targetYmd) {
                                     val labelText = formatExpenseAndDescription(eDoc, catName)
                                     val list = expenseCategoryMap.getOrPut(catName) { arrayListOf() }
@@ -529,46 +611,60 @@ class CoconutDayBookActivity : AppCompatActivity() {
 
                         val openingBalance = (prevCashIn - prevCashOut).coerceAtLeast(0.0)
 
-                        var otherCollectionTotal = 0.0
-                        for ((_, list) in collectionTree) {
-                            for (item in list) otherCollectionTotal += item.amount
-                        }
-                        val todayCollectionTotal = todayCashSalesSum + otherCollectionTotal
+                        var cashReceiptsToday = 0.0
+                        collectionTree["Credit Bill Received by Cash"]?.forEach { cashReceiptsToday += it.amount }
 
-                        var todayExpenseTotal = 0.0
+                        var gpayReceiptsToday = 0.0
+                        collectionTree["Credit Bill Received by GPay / Bank"]?.forEach { gpayReceiptsToday += it.amount }
+
+                        var otherCashIncomeToday = 0.0
+                        collectionTree["Other Incomes"]?.forEach {
+                            if (it.subInfo.equals("Cash", ignoreCase = true)) otherCashIncomeToday += it.amount
+                        }
+
+                        val todayCashCollectionTotal = todayCashSalesSum + cashReceiptsToday + otherCashIncomeToday
+                        val todayAllCollectionTotal = todayCashCollectionTotal + gpayReceiptsToday
+
+                        var todayCashExpenseTotal = 0.0
+                        var todayAllExpenseTotal = 0.0
                         for ((_, list) in expenseCategoryMap) {
-                            for (item in list) todayExpenseTotal += item.amount
+                            for (item in list) {
+                                todayAllExpenseTotal += item.amount
+                                if (item.subInfo.equals("Cash", ignoreCase = true)) {
+                                    todayCashExpenseTotal += item.amount
+                                }
+                            }
                         }
 
-                        val totalAvailable = openingBalance + todayCollectionTotal
-                        val closingBalance = totalAvailable - todayExpenseTotal
+                        val totalAvailableCash = openingBalance + todayCashCollectionTotal
+                        val closingCashBalance = totalAvailableCash - todayCashExpenseTotal
 
                         lastOpBal = openingBalance
                         lastCashSalesTotal = todayCashSalesSum
-                        lastTodayCollection = todayCollectionTotal
-                        lastTotalAvailable = totalAvailable
-                        lastTotalExpense = todayExpenseTotal
-                        lastClosingBal = closingBalance
+                        lastTodayCollection = todayAllCollectionTotal
+                        lastTotalAvailable = totalAvailableCash
+                        lastTotalExpense = todayAllExpenseTotal
+                        lastClosingBal = closingCashBalance
                         lastCollectionTree.clear()
                         lastCollectionTree.putAll(collectionTree)
                         lastExpenseCategoryMap.clear()
                         lastExpenseCategoryMap.putAll(expenseCategoryMap)
 
                         tvSummaryStrip.text = String.format(
-                            Locale.getDefault(),
-                            "Op.Bal: Rs. %s  |  Collection: Rs. %s  |  Exp: Rs. %s  |  Cl.Bal: Rs. %s",
-                            fmt(openingBalance), fmt(todayCollectionTotal), fmt(todayExpenseTotal), fmt(closingBalance)
+                            Locale.US,
+                            "Op.Cash: Rs. %s  |  Collection: Rs. %s  |  Exp: Rs. %s  |  Cl.Cash: Rs. %s",
+                            fmt(openingBalance), fmt(todayAllCollectionTotal), fmt(todayAllExpenseTotal), fmt(closingCashBalance)
                         )
 
                         renderDayBookCards(
                             openingBalance,
                             todayCashSalesSum,
                             collectionTree,
-                            todayCollectionTotal,
-                            totalAvailable,
+                            todayAllCollectionTotal,
+                            totalAvailableCash,
                             expenseCategoryMap,
-                            todayExpenseTotal,
-                            closingBalance
+                            todayAllExpenseTotal,
+                            closingCashBalance
                         )
                     } catch (ex: Exception) {
                         tvSummaryStrip.text = "Calculation Error: ${ex.message}"
@@ -686,7 +782,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawRect(margin, y, pageWidth - margin, y + 24f, pBorder)
             pCatLeft.color = Color.parseColor("#0D47A1")
             pCatRight.color = Color.parseColor("#0D47A1")
-            canvas.drawText("1. OPENING BALANCE (OP. BAL)", margin + 8f, y + 16f, pCatLeft)
+            canvas.drawText("1. OPENING CASH BALANCE (OP. BAL)", margin + 8f, y + 16f, pCatLeft)
             canvas.drawText("Rs. ${fmt(lastOpBal)}", pageWidth - margin - 8f, y + 16f, pCatRight)
             y += 32f
 
@@ -749,7 +845,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pBorder)
             pCatLeft.color = Color.BLACK
             pCatRight.color = Color.parseColor("#1B5E20")
-            canvas.drawText("Total (Op.Bal + Collection)", margin + 8f, y + 15f, pCatLeft)
+            canvas.drawText("Total Cash Available (Op.Cash + Cash In)", margin + 8f, y + 15f, pCatLeft)
             canvas.drawText("Rs. ${fmt(lastTotalAvailable)}", pageWidth - margin - 8f, y + 15f, pCatRight)
             y += 30f
 
@@ -801,7 +897,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawRect(margin, y, pageWidth - margin, y + 26f, pBorder)
             pCatLeft.color = Color.parseColor(clHex)
             pCatRight.color = Color.parseColor(clHex)
-            canvas.drawText("4. CLOSING BALANCE", margin + 8f, y + 17f, pCatLeft)
+            canvas.drawText("4. CLOSING CASH BALANCE", margin + 8f, y + 17f, pCatLeft)
             canvas.drawText("Rs. ${fmt(lastClosingBal)}", pageWidth - margin - 8f, y + 17f, pCatRight)
 
             pdfDoc.finishPage(page)
@@ -881,14 +977,14 @@ class CoconutDayBookActivity : AppCompatActivity() {
     ) {
         contentContainer.removeAllViews()
         val shareSb = StringBuilder("COCONUT DAY BOOK - $selectedDateStr\n")
-        shareSb.append("Opening Balance : Rs. ${fmt(opBal)}\n\n")
+        shareSb.append("Opening Cash Balance : Rs. ${fmt(opBal)}\n\n")
 
         val htmlSb = StringBuilder()
 
         contentContainer.addView(
-            makeSingleBannerCard("1. OPENING BALANCE (OP. BAL)", "Rs. ${fmt(opBal)}", "#1565C0", "#E3F2FD")
+            makeSingleBannerCard("1. OPENING CASH BALANCE (OP. BAL)", "Rs. ${fmt(opBal)}", "#1565C0", "#E3F2FD")
         )
-        htmlSb.append("<tr class='op'><td colspan='2'>1. OPENING BALANCE (OP. BAL)</td><td class='r'>${fmt(opBal)}</td></tr>")
+        htmlSb.append("<tr class='op'><td colspan='2'>1. OPENING CASH BALANCE (OP. BAL)</td><td class='r'>${fmt(opBal)}</td></tr>")
 
         val colCard = LinearLayout(this)
         colCard.orientation = LinearLayout.VERTICAL
@@ -950,9 +1046,9 @@ class CoconutDayBookActivity : AppCompatActivity() {
         colCard.addView(makeSummaryStripRow("Today Collection Total", "Rs. ${fmt(todayCollection)}", "#E8F5E9", "#1B5E20"))
         htmlSb.append("<tr class='tot'><td colspan='2'>Today Collection Total</td><td class='r'>${fmt(todayCollection)}</td></tr>")
 
-        colCard.addView(makeSummaryStripRow("Total (Op.Bal + Collection)", "Rs. ${fmt(totalWithOpBal)}", "#FFF9C4", "#1B5E20"))
-        shareSb.append("Total (Op.Bal + Collection) : Rs. ${fmt(totalWithOpBal)}\n\n")
-        htmlSb.append("<tr class='tot'><td colspan='2'>Total (Op.Bal + Collection)</td><td class='r'>${fmt(totalWithOpBal)}</td></tr>")
+        colCard.addView(makeSummaryStripRow("Total Cash Available (Op.Cash + Cash In)", "Rs. ${fmt(totalWithOpBal)}", "#FFF9C4", "#1B5E20"))
+        shareSb.append("Total Cash Available : Rs. ${fmt(totalWithOpBal)}\n\n")
+        htmlSb.append("<tr class='tot'><td colspan='2'>Total Cash Available (Op.Cash + Cash In)</td><td class='r'>${fmt(totalWithOpBal)}</td></tr>")
 
         contentContainer.addView(colCard)
 
@@ -1067,18 +1163,18 @@ class CoconutDayBookActivity : AppCompatActivity() {
         val clColor = if (closingBal >= 0.0) "#1B5E20" else "#C62828"
         val clBg = if (closingBal >= 0.0) "#C8E6C9" else "#FFCDD2"
         contentContainer.addView(
-            makeSingleBannerCard("4. CLOSING BALANCE", "Rs. ${fmt(closingBal)}", clColor, clBg)
+            makeSingleBannerCard("4. CLOSING CASH BALANCE", "Rs. ${fmt(closingBal)}", clColor, clBg)
         )
 
         shareSb.append("\n------------------------------\n")
-        shareSb.append("Opening Balance  : Rs. ${fmt(opBal)}\n")
+        shareSb.append("Opening Cash     : Rs. ${fmt(opBal)}\n")
         shareSb.append("Today Collection : Rs. ${fmt(todayCollection)}\n")
-        shareSb.append("Total Available  : Rs. ${fmt(totalWithOpBal)}\n")
+        shareSb.append("Total Cash Avail : Rs. ${fmt(totalWithOpBal)}\n")
         shareSb.append("Total Expenses   : Rs. ${fmt(totalExpense)}\n")
-        shareSb.append("CLOSING BALANCE  : Rs. ${fmt(closingBal)}\n")
+        shareSb.append("CLOSING CASH     : Rs. ${fmt(closingBal)}\n")
         shareText = shareSb.toString()
 
-        htmlSb.append("<tr class='cl'><td colspan='2'>4. CLOSING BALANCE</td><td class='r'>${fmt(closingBal)}</td></tr>")
+        htmlSb.append("<tr class='cl'><td colspan='2'>4. CLOSING CASH BALANCE</td><td class='r'>${fmt(closingBal)}</td></tr>")
 
         printableHtml = """
             <html>
