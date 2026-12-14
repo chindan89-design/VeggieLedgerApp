@@ -22,7 +22,8 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 
 class DailySalesEditActivity : AppCompatActivity() {
@@ -273,6 +274,38 @@ class DailySalesEditActivity : AppCompatActivity() {
         tableSales.addView(hRow)
     }
 
+    private fun extractDocYmd(doc: DocumentSnapshot): Int {
+        val rawDate = doc.get("date") ?: doc.get("salesDate") ?: doc.get("billDate")
+        if (rawDate is Number) {
+            return numericDateToYmd(rawDate.toLong())
+        }
+        val str = rawDate?.toString()?.trim().orEmpty()
+        if (str.isEmpty()) return -1
+        val asLong = str.toLongOrNull()
+        if (asLong != null) return numericDateToYmd(asLong)
+        return dateToYmd(str)
+    }
+
+    private fun numericDateToYmd(num: Long): Int {
+        if (num in 30000..70000) {
+            val baseCal = Calendar.getInstance().apply {
+                clear()
+                set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                add(Calendar.DAY_OF_YEAR, num.toInt())
+            }
+            return (baseCal.get(Calendar.YEAR) * 10000) +
+                ((baseCal.get(Calendar.MONTH) + 1) * 100) +
+                baseCal.get(Calendar.DAY_OF_MONTH)
+        }
+        val ms = when {
+            num > 100000000000L -> num
+            num > 1000000000L -> num * 1000L
+            else -> return -1
+        }
+        val c = Calendar.getInstance().apply { timeInMillis = ms }
+        return (c.get(Calendar.YEAR) * 10000) + ((c.get(Calendar.MONTH) + 1) * 100) + c.get(Calendar.DAY_OF_MONTH)
+    }
+
     private fun searchSalesByDate() {
         val targetYmd = dateToYmd(selectedDateStr)
         btnSearch.isEnabled = false
@@ -284,14 +317,12 @@ class DailySalesEditActivity : AppCompatActivity() {
                 val rows = arrayListOf<SaleEntryRow>()
 
                 for ((docListPos, doc) in snap.documents.withIndex()) {
-                    val dStr = (doc.getString("date") ?: "").trim()
-                    val dYmd = dateToYmd(dStr)
+                    val dYmd = extractDocYmd(doc)
                     if (targetYmd != -1 && dYmd != targetYmd) continue
 
                     rows.add(parseSaleDoc(doc, docListPos.toLong()))
                 }
 
-                // Strictly order by entryIndex (0, 1, 2, 3...) so entries appear in exact entry index order
                 rows.sortWith(
                     compareBy<SaleEntryRow> { it.entryIndex }
                         .thenBy { it.docId }
@@ -329,54 +360,27 @@ class DailySalesEditActivity : AppCompatActivity() {
         return 9_000_000_000_000L + fallbackPos
     }
 
-    // Helper to save a new sale entry with sequential entryIndex (0, 1, 2...) for the given date
-    fun saveNewSaleWithIndex(saleMap: MutableMap<String, Any>, onDone: (Boolean) -> Unit = {}) {
-        val dateVal = (saleMap["date"] as? String)?.trim().orEmpty()
-        val targetYmd = dateToYmd(dateVal)
-
-        db.collection("sales").get()
-            .addOnSuccessListener { snap ->
-                var maxIdx = -1L
-                for (doc in snap.documents) {
-                    val dYmd = dateToYmd((doc.getString("date") ?: "").trim())
-                    if (targetYmd != -1 && dYmd == targetYmd) {
-                        val existingIdx = safeLong(doc, "entryIndex")
-                        if (doc.contains("entryIndex") && existingIdx > maxIdx) {
-                            maxIdx = existingIdx
-                        }
-                    }
-                }
-                val nextIndex = maxIdx + 1L
-                saleMap["entryIndex"] = nextIndex
-                if (!saleMap.containsKey("timestamp")) {
-                    saleMap["timestamp"] = System.currentTimeMillis()
-                }
-
-                db.collection("sales").add(saleMap)
-                    .addOnSuccessListener { onDone(true) }
-                    .addOnFailureListener { onDone(false) }
-            }
-            .addOnFailureListener {
-                saleMap["entryIndex"] = System.currentTimeMillis()
-                db.collection("sales").add(saleMap)
-                    .addOnSuccessListener { onDone(true) }
-                    .addOnFailureListener { onDone(false) }
-            }
-    }
-
     private fun parseSaleDoc(doc: DocumentSnapshot, fallbackPos: Long): SaleEntryRow {
         val idxVal = extractEntryIndex(doc, fallbackPos)
         val billNo = (doc.getString("billNo") ?: doc.id).trim()
         val dateStr = (doc.getString("date") ?: selectedDateStr).trim()
-        val partyName = (doc.getString("customerName") ?: doc.getString("partyName") ?: "CASH").trim()
+        val rawParty = (doc.getString("customerName") ?: doc.getString("partyName") ?: "Cash").trim()
+        val cashPerson = (doc.getString("cashPersonName") ?: "").trim()
+        val partyName = if (rawParty.equals("Cash", ignoreCase = true) && cashPerson.isNotEmpty()) {
+            "Cash ($cashPerson)"
+        } else {
+            rawParty
+        }
         val itemName = (doc.getString("itemName") ?: "COCONUT").trim()
         val stockId = (doc.getString("stockId") ?: "sto-25-0").trim()
         val bags = safeDouble(doc, "bags")
         val bagCharge = safeDouble(doc, "bagCharge")
 
-        var qty = safeDouble(doc, "netKgs").let {
-            if (it > 0.0) it else safeDouble(doc, "quantity").let { q ->
-                if (q > 0.0) q else safeDouble(doc, "qty")
+        var qty = safeDouble(doc, "qtyKgs").let {
+            if (it > 0.0) it else safeDouble(doc, "netKgs").let { nk ->
+                if (nk > 0.0) nk else safeDouble(doc, "quantity").let { q ->
+                    if (q > 0.0) q else safeDouble(doc, "qty")
+                }
             }
         }
         var rate = safeDouble(doc, "rate").let {
@@ -408,7 +412,7 @@ class DailySalesEditActivity : AppCompatActivity() {
             }
         }
 
-        val mode = (doc.getString("payMode") ?: doc.getString("paymentMode") ?: "").trim()
+        val mode = (doc.getString("paymentMode") ?: doc.getString("payMode") ?: "").trim()
         val hasSplit = doc.contains("cash") || doc.contains("gpay") || doc.contains("credit") ||
             doc.contains("cashAmount") || doc.contains("gpayAmount")
 
@@ -521,7 +525,7 @@ class DailySalesEditActivity : AppCompatActivity() {
         tableSales.addView(totRow)
 
         tvSummaryBar.text = String.format(
-            Locale.getDefault(),
+            Locale.US,
             "Date: %s | Bills: %d | Qty: %s | Total: Rs. %s (GPay: %s | Cash: %s | Credit: %s)",
             selectedDateStr,
             rows.size,
@@ -584,7 +588,7 @@ class DailySalesEditActivity : AppCompatActivity() {
             .setTitle("Edit Sale (${row.billNo})")
             .setView(dialogLayout)
             .setPositiveButton("UPDATE") { _, _ ->
-                val newParty = etParty.text.toString().trim().ifEmpty { "CASH" }
+                val newParty = etParty.text.toString().trim().ifEmpty { "Cash" }
                 val newQty = etQty.text.toString().toDoubleOrNull() ?: 0.0
                 val newRate = etRate.text.toString().toDoubleOrNull() ?: 0.0
                 val newAmt = etAmount.text.toString().toDoubleOrNull() ?: (newQty * newRate)
@@ -603,6 +607,7 @@ class DailySalesEditActivity : AppCompatActivity() {
 
                 val updates = hashMapOf<String, Any>(
                     "customerName" to newParty,
+                    "qtyKgs" to newQty,
                     "netKgs" to newQty,
                     "quantity" to newQty,
                     "rate" to newRate,
@@ -614,7 +619,8 @@ class DailySalesEditActivity : AppCompatActivity() {
                     "cash" to newCash,
                     "cashAmount" to newCash,
                     "credit" to newCredit,
-                    "payMode" to payMode
+                    "payMode" to payMode,
+                    "paymentMode" to payMode
                 )
 
                 db.collection("sales").document(row.docId)
@@ -663,20 +669,20 @@ class DailySalesEditActivity : AppCompatActivity() {
         val raw = doc.get(field) ?: return 0.0
         return when (raw) {
             is Number -> raw.toDouble()
-            is String -> raw.trim().toDoubleOrNull() ?: 0.0
+            is String -> raw.trim().replace("₹", "").replace(",", "").toDoubleOrNull() ?: 0.0
             else -> 0.0
         }
     }
 
     private fun fmtAmt(v: Double): String {
-        return String.format(Locale.getDefault(), "%.2f", v)
+        return String.format(Locale.US, "%.2f", v)
     }
 
     private fun fmtQty(v: Double): String {
         return if (abs(v - v.toLong()) < 0.005) {
             "${v.toLong()}"
         } else {
-            String.format(Locale.getDefault(), "%.2f", v)
+            String.format(Locale.US, "%.2f", v)
         }
     }
 
