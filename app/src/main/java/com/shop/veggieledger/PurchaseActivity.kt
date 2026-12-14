@@ -80,7 +80,7 @@ class PurchaseActivity : AppCompatActivity() {
     private lateinit var tvSummaryBagCharges: TextView
     private lateinit var tvGrandTotal: TextView
 
-    // Edit Bill Tab Views (Same Model as New Entry + Descending Sort)
+    // Edit Bill Tab Views
     private lateinit var spSavedPurchases: Spinner
     private lateinit var etEditDate: EditText
     private lateinit var etEditBillNo: EditText
@@ -162,6 +162,8 @@ class PurchaseActivity : AppCompatActivity() {
     private var editingItemIndex = -1
     private var isEditBillMode = false
     private var isPopulatingEdit = false
+    private var isUpdatingKudumiAuto = false
+    private var isUpdatingEditKudumiAuto = false
 
     private val headerBlue = Color.parseColor("#1D4ED8")
     private val headerDarkBlue = Color.parseColor("#1E3A8A")
@@ -235,6 +237,11 @@ class PurchaseActivity : AppCompatActivity() {
         return String.format(Locale.US, "%.2f", v)
     }
 
+    private fun fmtKudumiText(v: Double): String {
+        return if (abs(v - v.toLong()) < 0.005) v.toLong().toString()
+        else String.format(Locale.US, "%.2f", v)
+    }
+
     private fun isCoconutSelected(): Boolean {
         val item = spItem.selectedItem?.toString() ?: "COCONUT"
         return item.equals("COCONUT", ignoreCase = true)
@@ -268,20 +275,29 @@ class PurchaseActivity : AppCompatActivity() {
         }
     }
 
-    private fun recalculateCoconutPreview() {
+    // autoFillKudumi = true when Gross Kgs changes; false when user edits Kudumi/Keethu/Nos directly
+    private fun recalculateCoconutPreview(autoFillKudumi: Boolean = false) {
         if (!isCoconutSelected()) return
         val nos = etCoconutNos.text.toString().trim().toIntOrNull() ?: 0
         val gross = etPurchaseKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val keethu = etKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-        val kudumi = calculateKudumi3Percent(gross)
-        val netKgs = (gross - keethu - kudumi).coerceAtLeast(0.0)
 
-        etKudumiKgs.setText(kudumi.toLong().toString())
+        val kudumi: Double = if (autoFillKudumi) {
+            val autoVal = calculateKudumi3Percent(gross)
+            isUpdatingKudumiAuto = true
+            etKudumiKgs.setText(autoVal.toLong().toString())
+            isUpdatingKudumiAuto = false
+            autoVal
+        } else {
+            etKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+        }
+
+        val netKgs = (gross - keethu - kudumi).coerceAtLeast(0.0)
         tvCoconutNetPreview.text =
-            "Nos: $nos  |  Gross: ${fmtKgs(gross)} kg  |  கீத்து: ${fmtKgs(keethu)}  |  குடுமி (3%): ${kudumi.toLong()}  ➔  Net Kgs: ${fmtKgs(netKgs)}"
+            "Nos: $nos  |  Gross: ${fmtKgs(gross)} kg  |  கீத்து: ${fmtKgs(keethu)}  |  குடுமி: ${fmtKudumiText(kudumi)}  ➔  Net Kgs: ${fmtKgs(netKgs)}"
     }
 
-    private fun recalculateEditLiveValues() {
+    private fun recalculateEditLiveValues(autoFillKudumi: Boolean = false) {
         if (isPopulatingEdit) return
         val itemName = spEditItem.selectedItem?.toString() ?: "COCONUT"
         val isCoco = itemName.equals("coconut", ignoreCase = true)
@@ -291,12 +307,19 @@ class PurchaseActivity : AppCompatActivity() {
         if (isCoco) {
             val nos = etEditCoconutNos.text.toString().trim().toIntOrNull() ?: 0
             val keethu = etEditKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
-            val kudumi = calculateKudumi3Percent(gross)
-            val netKgs = (gross - keethu - kudumi).coerceAtLeast(0.0)
+            val kudumi: Double = if (autoFillKudumi) {
+                val autoVal = calculateKudumi3Percent(gross)
+                isUpdatingEditKudumiAuto = true
+                etEditKudumiKgs.setText(autoVal.toLong().toString())
+                isUpdatingEditKudumiAuto = false
+                autoVal
+            } else {
+                etEditKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
+            }
 
-            etEditKudumiKgs.setText(kudumi.toLong().toString())
+            val netKgs = (gross - keethu - kudumi).coerceAtLeast(0.0)
             tvEditCoconutPreview.text =
-                "Nos: $nos  |  Gross: ${fmtKgs(gross)} kg  |  கீத்து: ${fmtKgs(keethu)}  |  குடுமி (3%): ${kudumi.toLong()}  ➔  Net Kgs: ${fmtKgs(netKgs)}"
+                "Nos: $nos  |  Gross: ${fmtKgs(gross)} kg  |  கீத்து: ${fmtKgs(keethu)}  |  குடுமி: ${fmtKudumiText(kudumi)}  ➔  Net Kgs: ${fmtKgs(netKgs)}"
 
             val amt = computeLineAmount(itemName, netKgs, rate, 0, 0.0)
             etEditAmount.setText(fmtPlain(amt))
@@ -321,7 +344,7 @@ class PurchaseActivity : AppCompatActivity() {
             tvPurchaseKgsLabel.text = "Gross Kgs *"
             etBags.setText("0")
             etBagCharge.setText("0")
-            recalculateCoconutPreview()
+            recalculateCoconutPreview(autoFillKudumi = false)
         } else {
             llBagsRow.visibility = View.VISIBLE
             llCoconutNosRow.visibility = View.GONE
@@ -356,7 +379,7 @@ class PurchaseActivity : AppCompatActivity() {
                 etEditBagCharge.setText("10")
             }
         }
-        recalculateEditLiveValues()
+        recalculateEditLiveValues(autoFillKudumi = false)
     }
 
     private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
@@ -781,12 +804,12 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // COCONUT NOS ROW (Shown only for COCONUT)
+        // COCONUT NOS ROW
         etCoconutNos = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateCoconutPreview()
+                    recalculateCoconutPreview(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -819,7 +842,8 @@ class PurchaseActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateCoconutPreview()
+                    // Auto-fills 3% Kudumi when Gross Kgs is typed
+                    recalculateCoconutPreview(autoFillKudumi = true)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -842,12 +866,12 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // COCONUT ONLY: கீத்து (Manual) | குடுமி (Auto 3%)
+        // COCONUT ONLY: கீத்து (Manual) | குடுமி (Auto 3% - Editable, can set to 0)
         etKeethuKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateCoconutPreview()
+                    recalculateCoconutPreview(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -857,8 +881,22 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etKeethuKgs)
         }
 
-        etKudumiKgs = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true, readOnly = true).apply {
+        etKudumiKgs = makeStyledEdit(
+            "0",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+            tintedBg = false,
+            readOnly = false
+        ).apply {
             setText("0")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (!isUpdatingKudumiAuto) {
+                        recalculateCoconutPreview(autoFillKudumi = false)
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
         }
         val kudumiBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -867,12 +905,12 @@ class PurchaseActivity : AppCompatActivity() {
 
         llCoconutDeductionRow = twoColumnPair(
             makeFieldCard("கீத்து (Manual Kgs)", required = false, contentView = keethuBox),
-            makeFieldCard("குடுமி (Auto 3% Kgs)", required = false, contentView = kudumiBox)
+            makeFieldCard("குடுமி (Auto 3% / Editable)", required = false, contentView = kudumiBox)
         )
         llNewBillContainer.addView(llCoconutDeductionRow)
 
         tvCoconutNetPreview = TextView(this).apply {
-            text = "Nos: 0  |  Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி (3%): 0  ➔  Net Kgs: 0.00"
+            text = "Nos: 0  |  Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி: 0  ➔  Net Kgs: 0.00"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#1E3A8A"))
@@ -1104,7 +1142,7 @@ class PurchaseActivity : AppCompatActivity() {
         llNewBillContainer.addView(summaryBox)
 
         // ==========================================
-        // 2. EDIT BILL CONTAINER (IDENTICAL TO NEW ENTRY + DESCENDING)
+        // 2. EDIT BILL CONTAINER
         // ==========================================
         llEditBillContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1137,7 +1175,6 @@ class PurchaseActivity : AppCompatActivity() {
             }
         )
 
-        // Row 1: Purchase Date | Bill No
         val editDateBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1172,7 +1209,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 2: Supplier | Payment Mode
         actvEditSupplier = AutoCompleteTextView(this).apply {
             hint = "Supplier Name..."
             threshold = 1
@@ -1212,7 +1248,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 3: Item | Stock Lot ID
         spEditItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@PurchaseActivity,
@@ -1247,12 +1282,11 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 3B (COCONUT): Coconut Nos in Edit Mode
         etEditCoconutNos = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1273,7 +1307,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
         llEditBillContainer.addView(llEditCoconutNosRow)
 
-        // Row 4: Gross/Purchase Kgs | Rate / Kg
         tvEditKgsLabel = TextView(this).apply {
             text = "Gross Kgs *"
             textSize = 12f
@@ -1285,7 +1318,7 @@ class PurchaseActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = true)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1299,7 +1332,7 @@ class PurchaseActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1316,12 +1349,11 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // Row 5A (COCONUT): கீத்து (Manual) | குடுமி (Auto 3%)
         etEditKeethuKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1331,8 +1363,22 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etEditKeethuKgs)
         }
 
-        etEditKudumiKgs = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true, readOnly = true).apply {
+        etEditKudumiKgs = makeStyledEdit(
+            "0",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+            tintedBg = false,
+            readOnly = false
+        ).apply {
             setText("0")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (!isUpdatingEditKudumiAuto) {
+                        recalculateEditLiveValues(autoFillKudumi = false)
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
         }
         val editKudumiBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1341,12 +1387,12 @@ class PurchaseActivity : AppCompatActivity() {
 
         llEditCoconutRow = twoColumnPair(
             makeFieldCard("கீத்து (Manual Kgs)", required = false, contentView = editKeethuBox),
-            makeFieldCard("குடுமி (Auto 3% Kgs)", required = false, contentView = editKudumiBox)
+            makeFieldCard("குடுமி (Auto 3% / Editable)", required = false, contentView = editKudumiBox)
         )
         llEditBillContainer.addView(llEditCoconutRow)
 
         tvEditCoconutPreview = TextView(this).apply {
-            text = "Nos: 0  |  Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி (3%): 0  ➔  Net Kgs: 0.00"
+            text = "Nos: 0  |  Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி: 0  ➔  Net Kgs: 0.00"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#1E3A8A"))
@@ -1361,12 +1407,11 @@ class PurchaseActivity : AppCompatActivity() {
         }
         llEditBillContainer.addView(tvEditCoconutPreview)
 
-        // Row 5B (NON-COCONUT): Bags | Bag Charge
         etEditBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1380,7 +1425,7 @@ class PurchaseActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    recalculateEditLiveValues()
+                    recalculateEditLiveValues(autoFillKudumi = false)
                 }
                 override fun afterTextChanged(s: Editable?) {}
             })
@@ -1396,7 +1441,6 @@ class PurchaseActivity : AppCompatActivity() {
         )
         llEditBillContainer.addView(llEditBagsRow)
 
-        // Row 6: Total Amount
         etEditAmount = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true)
         val editAmtBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1601,7 +1645,8 @@ class PurchaseActivity : AppCompatActivity() {
         }
 
         val keethuKgs = if (isCoco) (etKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
-        val kudumiKgs = if (isCoco) calculateKudumi3Percent(grossKgs) else 0.0
+        // Uses user's edited Kudumi value (including 0 if user cleared or set 0)
+        val kudumiKgs = if (isCoco) (etKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
         val netKgs = if (isCoco) (grossKgs - keethuKgs - kudumiKgs).coerceAtLeast(0.0) else grossKgs
 
         if (netKgs <= 0.0) {
@@ -1647,9 +1692,11 @@ class PurchaseActivity : AppCompatActivity() {
         etCoconutNos.setText("")
         etPurchaseKgs.setText("")
         etKeethuKgs.setText("")
+        isUpdatingKudumiAuto = true
         etKudumiKgs.setText("0")
+        isUpdatingKudumiAuto = false
         etRatePerKg.setText("")
-        recalculateCoconutPreview()
+        recalculateCoconutPreview(autoFillKudumi = false)
 
         refreshLotIdForItem()
         refreshAddedItemsTable()
@@ -1699,7 +1746,7 @@ class PurchaseActivity : AppCompatActivity() {
 
                 val detailsText = when {
                     rowItem.itemName.equals("COCONUT", ignoreCase = true) -> {
-                        "Nos:${rowItem.coconutNos} | G:${fmtKgs(rowItem.grossKgs)}\nகீத்து:${fmtKgs(rowItem.keethuKgs)} | குடுமி:${rowItem.kudumiKgs.toLong()} | Net:${fmtKgs(rowItem.kgs)}"
+                        "Nos:${rowItem.coconutNos} | G:${fmtKgs(rowItem.grossKgs)}\nகீத்து:${fmtKgs(rowItem.keethuKgs)} | குடுமி:${fmtKudumiText(rowItem.kudumiKgs)} | Net:${fmtKgs(rowItem.kgs)}"
                     }
                     rowItem.bags > 0 -> {
                         "${rowItem.bags} Bags\n(${fmtKgs(rowItem.kgs)} Kgs)"
@@ -1743,10 +1790,13 @@ class PurchaseActivity : AppCompatActivity() {
                             if (abs(rowItem.bagChargePerBag % 1.0) < 0.005) rowItem.bagChargePerBag.toLong().toString()
                             else fmtMoney(rowItem.bagChargePerBag)
                         )
+                        isUpdatingKudumiAuto = true
                         etPurchaseKgs.setText(fmtKgs(rowItem.grossKgs))
                         etKeethuKgs.setText(if (rowItem.keethuKgs > 0.0) fmtKgs(rowItem.keethuKgs) else "")
+                        etKudumiKgs.setText(fmtKudumiText(rowItem.kudumiKgs))
+                        isUpdatingKudumiAuto = false
                         etRatePerKg.setText(fmtMoney(rowItem.ratePerKg))
-                        recalculateCoconutPreview()
+                        recalculateCoconutPreview(autoFillKudumi = false)
                     }
                 }
 
@@ -1922,7 +1972,9 @@ class PurchaseActivity : AppCompatActivity() {
         etCoconutNos.setText("")
         etPurchaseKgs.setText("")
         etKeethuKgs.setText("")
+        isUpdatingKudumiAuto = true
         etKudumiKgs.setText("0")
+        isUpdatingKudumiAuto = false
         etRatePerKg.setText("")
         updateItemSpecificMode()
         refreshAddedItemsTable()
@@ -2002,7 +2054,6 @@ class PurchaseActivity : AppCompatActivity() {
                     )
                 }
 
-                // STRICT DESCENDING ORDER
                 savedPurchases.sortWith(
                     compareByDescending<SavedPurchaseDoc> { it.billNumInt }
                         .thenByDescending { it.createdAtMs }
@@ -2037,7 +2088,7 @@ class PurchaseActivity : AppCompatActivity() {
         etEditKgs.setText(fmtPlain(p.grossKgs))
         etEditRate.setText(fmtPlain(p.rate))
         etEditKeethuKgs.setText(if (p.keethuKgs > 0.0) fmtPlain(p.keethuKgs) else "")
-        etEditKudumiKgs.setText(p.kudumiKgs.toLong().toString())
+        etEditKudumiKgs.setText(fmtKudumiText(p.kudumiKgs))
         etEditBags.setText(p.bags.toString())
         etEditBagCharge.setText(
             if (abs(p.bagChargePerBag % 1.0) < 0.005) p.bagChargePerBag.toLong().toString()
@@ -2067,7 +2118,8 @@ class PurchaseActivity : AppCompatActivity() {
         val grossKgs = etEditKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etEditRate.text.toString().trim().toDoubleOrNull() ?: 0.0
         val keethuKgs = if (isCoco) (etEditKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
-        val kudumiKgs = if (isCoco) calculateKudumi3Percent(grossKgs) else 0.0
+        // Uses user's edited Kudumi value in Edit Mode as well
+        val kudumiKgs = if (isCoco) (etEditKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
         val netKgs = if (isCoco) (grossKgs - keethuKgs - kudumiKgs).coerceAtLeast(0.0) else grossKgs
 
         val bags = if (isCoco) 0 else (etEditBags.text.toString().trim().toIntOrNull() ?: 0)
