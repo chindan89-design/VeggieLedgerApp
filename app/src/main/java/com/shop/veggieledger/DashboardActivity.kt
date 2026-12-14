@@ -332,7 +332,7 @@ class DashboardActivity : AppCompatActivity() {
         addSubReportGroup(reportSectionBody, "PURCHASE REPORT", "🛒", ocean, oceanSoft, purchaseReports)
 
         val salesReports = listOf(
-            MenuItem("DAYSALES REPORT", "📅", ReportsHubActivity::class.java, "DAY_SALES"),
+            MenuItem("DAYSALES REPORT", "📅", DailySalesEditActivity::class.java),
             MenuItem("SUPPLIER WISE SALES REPORT", "📑", ReportsHubActivity::class.java, "SUPPLIER_WISE_SALES"),
             MenuItem("CUSTOMER STATEMENT", "👤", ReportsHubActivity::class.java, "CUSTOMER_STATEMENT"),
             MenuItem("CUSTOMER OUTSTANDING", "👥", CustomerOutstandingActivity::class.java)
@@ -605,7 +605,7 @@ class DashboardActivity : AppCompatActivity() {
         }
     }
 
-        private fun openMenu(item: MenuItem) {
+    private fun openMenu(item: MenuItem) {
         try {
             val intent = Intent(this, item.target)
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -618,8 +618,7 @@ class DashboardActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "Unable to open: ${item.title}", Toast.LENGTH_SHORT).show()
         }
-        }
-        
+    }
 
     private fun fmt(v: Double): String {
         return if (abs(v) < 0.005) {
