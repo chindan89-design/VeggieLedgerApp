@@ -1464,9 +1464,9 @@ class SalesActivity : AppCompatActivity() {
         val roundVal = etRoundOff.text.toString().trim().toDoubleOrNull() ?: 0.0
         val finalAmt = (baseAmt + roundVal).coerceAtLeast(0.0)
 
-        if (kgs <= 0.0 || rate <= 0.0 || finalAmt <= 0.0) return null
+        // Allow Rate = 0 (only require KGs > 0 and Rate >= 0)
+        if (kgs <= 0.0 || rate < 0.0) return null
 
-        // For COCONUT, no individual Stock ID is selected; for Onion/others, selected batch ID is used
         val selectedBatchId = if (isCoco) {
             ""
         } else {
@@ -1541,7 +1541,6 @@ class SalesActivity : AppCompatActivity() {
             llOnionSideRow.visibility = View.GONE
             etOnionBags.setText("0")
 
-            // COCONUT: Hide Stock ID selector, show only Total Stock banner
             if (::tvStockSectionTitle.isInitialized) {
                 tvStockSectionTitle.text = "🏷️  Total Coconut Stock Available"
             }
@@ -1552,7 +1551,6 @@ class SalesActivity : AppCompatActivity() {
             llCoconutSideRow.visibility = View.GONE
             llOnionSideRow.visibility = View.VISIBLE
 
-            // ONION & OTHERS: Show Stock ID selector
             if (::tvStockSectionTitle.isInitialized) {
                 tvStockSectionTitle.text = "🏷️  Select Stock ID (Full Row)"
             }
@@ -1900,7 +1898,6 @@ class SalesActivity : AppCompatActivity() {
         val labels = ArrayList<String>()
 
         var totalItemKgs = 0.0
-        var totalItemBags = 0
 
         for (b in allBatches) {
             if (b.grossKgs <= 0.005) continue
@@ -1908,7 +1905,6 @@ class SalesActivity : AppCompatActivity() {
 
             filteredBatches.add(b)
             totalItemKgs += b.grossKgs
-            totalItemBags += b.bags
 
             if (!isCoco) {
                 labels.add("${b.code} — Stock: ${b.bags} Bags | ${fmtKgs(b.grossKgs)} KGs")
@@ -1916,13 +1912,11 @@ class SalesActivity : AppCompatActivity() {
         }
 
         if (isCoco) {
-            // COCONUT: No Stock ID dropdown; show only Total Coconut Stock banner
             spStockBatch.visibility = View.GONE
             tvStockInfoBanner.setTextColor(Color.parseColor("#166534"))
             tvStockInfoBanner.background = roundBg(Color.parseColor("#DCFCE7"), 8, Color.parseColor("#86EFAC"), 1)
             tvStockInfoBanner.text = "Total Coconut Stock Available: ${fmtKgs(totalItemKgs)} KGs"
         } else {
-            // ONION & OTHERS: Show Stock ID dropdown
             spStockBatch.visibility = View.VISIBLE
             tvStockInfoBanner.setTextColor(headerDarkBlue)
             tvStockInfoBanner.background = roundBg(fieldTint, 8, borderBlue, 1)
@@ -2023,7 +2017,7 @@ class SalesActivity : AppCompatActivity() {
     private fun confirmAndSaveSale() {
         val line = buildCurrentSaleItem()
         if (line == null) {
-            Toast.makeText(this, "Enter valid KGs and Rate", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Enter valid KGs", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -2108,7 +2102,6 @@ class SalesActivity : AppCompatActivity() {
         )
 
         if (line.itemName.equals("COCONUT", true)) {
-            // COCONUT: Automatically deduct sold KGs across available coconut stock batches (FIFO)
             var remainingToDeduct = line.kgs
             val cocoBatches = allBatches.filter { it.itemName.equals("COCONUT", true) && it.grossKgs > 0.005 }
             for (bObj in cocoBatches) {
@@ -2133,7 +2126,6 @@ class SalesActivity : AppCompatActivity() {
                 )
             }
         } else if (line.stockId.isNotEmpty()) {
-            // ONION & OTHERS: Deduct from selected Stock ID batch
             val batchObj = allBatches.firstOrNull { it.id == line.stockId }
             if (batchObj != null) {
                 val updatedGross = (batchObj.grossKgs - line.kgs).coerceAtLeast(0.0)
@@ -2200,7 +2192,7 @@ class SalesActivity : AppCompatActivity() {
     private fun previewAndShareBill(forceShare: Boolean) {
         val line = buildCurrentSaleItem()
         if (line == null) {
-            Toast.makeText(this, "Enter KGs and Rate first to generate bill", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Enter valid KGs first to generate bill", Toast.LENGTH_SHORT).show()
             return
         }
         val customer = actvCustomer.text.toString().trim().ifEmpty { "Cash" }
