@@ -605,9 +605,10 @@ class DashboardActivity : AppCompatActivity() {
         }
     }
 
-    private fun openMenu(item: MenuItem) {
+        private fun openMenu(item: MenuItem) {
         try {
             val intent = Intent(this, item.target)
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (item.reportType != null) {
                 intent.putExtra("REPORT_TYPE", item.reportType)
                 intent.putExtra("REPORT_TITLE", item.title)
@@ -617,7 +618,8 @@ class DashboardActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "Unable to open: ${item.title}", Toast.LENGTH_SHORT).show()
         }
-    }
+        }
+        
 
     private fun fmt(v: Double): String {
         return if (abs(v) < 0.005) {
