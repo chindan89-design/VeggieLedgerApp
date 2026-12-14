@@ -61,7 +61,8 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llCashPersonBox: LinearLayout
     private lateinit var actvCashPersonName: AutoCompleteTextView
 
-    // Row 3: Stock ID (Full Row)
+    // Row 3: Stock ID (Hidden for COCONUT; Shown for Onion & others)
+    private lateinit var tvStockSectionTitle: TextView
     private lateinit var spStockBatch: Spinner
     private lateinit var tvStockInfoBanner: TextView
 
@@ -526,7 +527,11 @@ class SalesActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeSectionCard(titleText: String, bodyView: View): LinearLayout {
+    private fun makeSectionCard(
+        titleText: String,
+        bodyView: View,
+        customHeaderTv: TextView? = null
+    ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundBg(cardWhite, 14, borderBlue, 1)
@@ -538,13 +543,14 @@ class SalesActivity : AppCompatActivity() {
             ).apply {
                 bottomMargin = dp(9)
             }
-            addView(TextView(this@SalesActivity).apply {
+            val hdr = customHeaderTv ?: TextView(this@SalesActivity).apply {
                 text = titleText
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(headerDarkBlue)
                 setPadding(2, 0, 0, dp(6))
-            })
+            }
+            addView(hdr)
             addView(bodyView)
         }
     }
@@ -723,7 +729,7 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME (+ Unique AutoComplete Cash Person Name without Skip/OK)
+        // 2. SIDE BY SIDE: SELECT ITEM | CUSTOMER NAME
         spItem = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@SalesActivity,
@@ -872,14 +878,30 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 3. FULL ROW: STOCK ID
+        // 3. STOCK SECTION:
+        //    - COCONUT: No Stock ID selector; shows only Total Coconut Stock banner
+        //    - Onion / Others: Shows Stock ID selector + batch stock info
+        tvStockSectionTitle = TextView(this).apply {
+            text = "🏷️  Total Coconut Stock"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(headerDarkBlue)
+            setPadding(2, 0, 0, dp(6))
+        }
+
         val stockFullBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         spStockBatch = Spinner(this).apply {
             background = roundBg(fieldTint, 9, borderBlue, 1)
             minimumHeight = dp(42)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            }
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                     updateStockInfo(position)
@@ -888,22 +910,20 @@ class SalesActivity : AppCompatActivity() {
             }
         }
         tvStockInfoBanner = TextView(this).apply {
-            text = "Stock Available: Loading..."
-            textSize = 12.5f
+            text = "Total Coconut Stock: Loading..."
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(headerDarkBlue)
-            background = roundBg(fieldTint, 8, borderBlue, 1)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setTextColor(Color.parseColor("#166534"))
+            background = roundBg(Color.parseColor("#DCFCE7"), 8, Color.parseColor("#86EFAC"), 1)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6)
-            }
+            )
         }
         stockFullBody.addView(spStockBatch)
         stockFullBody.addView(tvStockInfoBanner)
-        llNewBillView.addView(makeSectionCard("🏷️  Stock ID (Full Row)", stockFullBody))
+        llNewBillView.addView(makeSectionCard("🏷️  Stock", stockFullBody, customHeaderTv = tvStockSectionTitle))
 
         // 4A. ONION / NON-COCONUT SIDE BY SIDE: BAGS | KGS | RATE | AMOUNT
         llOnionSideRow = LinearLayout(this).apply {
@@ -1096,7 +1116,7 @@ class SalesActivity : AppCompatActivity() {
         summaryCard.addView(sumSplit)
         llNewBillView.addView(summaryCard)
 
-        // PAYMENT MODE BELOW SALES SUMMARY (Cash/GPay/Split Radio + Cash | GPay | Credit)
+        // PAYMENT MODE BELOW SALES SUMMARY
         val paymentSectionWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1192,7 +1212,6 @@ class SalesActivity : AppCompatActivity() {
         etCashAmt.addTextChangedListener(payWatcher)
         etGpayAmt.addTextChangedListener(payWatcher)
 
-        // Attach Smart Zero Auto-Clear on focus to numeric inputs
         attachSmartZeroClear(etRoundOff, "0.00")
         attachSmartZeroClear(etOnionBags, "0")
         attachSmartZeroClear(etCocoKgs, "")
@@ -1202,7 +1221,7 @@ class SalesActivity : AppCompatActivity() {
         attachSmartZeroClear(etCashAmt, "0.00")
         attachSmartZeroClear(etGpayAmt, "0.00")
 
-        // EDIT BILL VIEW (Stock ID Descending + Saved Sale Record Descending + Delete Option)
+        // EDIT BILL VIEW
         llEditBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -1447,12 +1466,17 @@ class SalesActivity : AppCompatActivity() {
 
         if (kgs <= 0.0 || rate <= 0.0 || finalAmt <= 0.0) return null
 
-        val batch = filteredBatches.getOrNull(spStockBatch.selectedItemPosition)
+        // For COCONUT, no individual Stock ID is selected; for Onion/others, selected batch ID is used
+        val selectedBatchId = if (isCoco) {
+            ""
+        } else {
+            filteredBatches.getOrNull(spStockBatch.selectedItemPosition)?.id ?: ""
+        }
 
         return DirectSaleItem(
             itemName = itemName,
             qualityCategory = qualityEnglish,
-            stockId = batch?.id ?: "",
+            stockId = selectedBatchId,
             bags = bags,
             bagCharges = bagCharges,
             kgs = kgs,
@@ -1516,9 +1540,25 @@ class SalesActivity : AppCompatActivity() {
             llCoconutSideRow.visibility = View.VISIBLE
             llOnionSideRow.visibility = View.GONE
             etOnionBags.setText("0")
+
+            // COCONUT: Hide Stock ID selector, show only Total Stock banner
+            if (::tvStockSectionTitle.isInitialized) {
+                tvStockSectionTitle.text = "🏷️  Total Coconut Stock Available"
+            }
+            if (::spStockBatch.isInitialized) {
+                spStockBatch.visibility = View.GONE
+            }
         } else {
             llCoconutSideRow.visibility = View.GONE
             llOnionSideRow.visibility = View.VISIBLE
+
+            // ONION & OTHERS: Show Stock ID selector
+            if (::tvStockSectionTitle.isInitialized) {
+                tvStockSectionTitle.text = "🏷️  Select Stock ID (Full Row)"
+            }
+            if (::spStockBatch.isInitialized) {
+                spStockBatch.visibility = View.VISIBLE
+            }
         }
         recalculateCurrentItemTotals()
         filterBatches()
@@ -1746,7 +1786,6 @@ class SalesActivity : AppCompatActivity() {
                     }
 
                     for (doc in salesSnap.documents) {
-                        // Extract unique cashPersonName values for AutoComplete suggestions (NOT added to customerNames)
                         addUniquePerson(doc.getString("cashPersonName") ?: doc.getString("personName") ?: "")
 
                         val cId = (doc.getString("customerId") ?: "").trim()
@@ -1856,45 +1895,53 @@ class SalesActivity : AppCompatActivity() {
     private fun filterBatches() {
         if (!::spItem.isInitialized) return
         val selected = spItem.selectedItem?.toString() ?: "COCONUT"
+        val isCoco = selected.equals("COCONUT", true)
         filteredBatches.clear()
         val labels = ArrayList<String>()
+
+        var totalItemKgs = 0.0
+        var totalItemBags = 0
 
         for (b in allBatches) {
             if (b.grossKgs <= 0.005) continue
             if (!b.itemName.equals(selected, true)) continue
 
             filteredBatches.add(b)
-            labels.add(
-                if (selected.equals("COCONUT", true)) {
-                    "${b.code} — Stock: ${fmtKgs(b.grossKgs)} KGs"
-                } else {
-                    "${b.code} — Stock: ${b.bags} Bags | ${fmtKgs(b.grossKgs)} KGs"
-                }
-            )
+            totalItemKgs += b.grossKgs
+            totalItemBags += b.bags
+
+            if (!isCoco) {
+                labels.add("${b.code} — Stock: ${b.bags} Bags | ${fmtKgs(b.grossKgs)} KGs")
+            }
         }
 
-        spStockBatch.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-        if (filteredBatches.isEmpty()) {
-            tvStockInfoBanner.text = "Stock Available: 0 (No Stock)"
+        if (isCoco) {
+            // COCONUT: No Stock ID dropdown; show only Total Coconut Stock banner
+            spStockBatch.visibility = View.GONE
+            tvStockInfoBanner.setTextColor(Color.parseColor("#166534"))
+            tvStockInfoBanner.background = roundBg(Color.parseColor("#DCFCE7"), 8, Color.parseColor("#86EFAC"), 1)
+            tvStockInfoBanner.text = "Total Coconut Stock Available: ${fmtKgs(totalItemKgs)} KGs"
         } else {
-            updateStockInfo(0)
+            // ONION & OTHERS: Show Stock ID dropdown
+            spStockBatch.visibility = View.VISIBLE
+            tvStockInfoBanner.setTextColor(headerDarkBlue)
+            tvStockInfoBanner.background = roundBg(fieldTint, 8, borderBlue, 1)
+            spStockBatch.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            if (filteredBatches.isEmpty()) {
+                tvStockInfoBanner.text = "Stock Available: 0 Bags | 0.00 KGs (No Stock)"
+            } else {
+                updateStockInfo(0)
+            }
         }
     }
 
     private fun updateStockInfo(pos: Int) {
+        if (isCoconutItem()) return
         if (pos !in filteredBatches.indices) return
         val b = filteredBatches[pos]
-        tvStockInfoBanner.text = if (b.itemName.equals("COCONUT", true)) {
-            "Stock Available (${b.code}): ${fmtKgs(b.grossKgs)} KGs"
-        } else {
-            "Stock Available (${b.code}): ${b.bags} Bags | ${fmtKgs(b.grossKgs)} KGs"
-        }
-        if (b.rate > 0.0) {
-            if (b.itemName.equals("COCONUT", true) && etCocoRate.text.toString().isBlank()) {
-                etCocoRate.setText(fmtPlain(b.rate))
-            } else if (!b.itemName.equals("COCONUT", true) && etOnionRate.text.toString().isBlank()) {
-                etOnionRate.setText(fmtPlain(b.rate))
-            }
+        tvStockInfoBanner.text = "Stock Available (${b.code}): ${b.bags} Bags | ${fmtKgs(b.grossKgs)} KGs"
+        if (b.rate > 0.0 && etOnionRate.text.toString().isBlank()) {
+            etOnionRate.setText(fmtPlain(b.rate))
         }
     }
 
@@ -2011,7 +2058,6 @@ class SalesActivity : AppCompatActivity() {
             ""
         }
 
-        // Remember new unique cashPersonName immediately in memory for future bills
         if (cashPerson.isNotEmpty() &&
             !uniqueCashPersonNames.any { it.equals(cashPerson, ignoreCase = true) }
         ) {
@@ -2033,7 +2079,7 @@ class SalesActivity : AppCompatActivity() {
             "itemName" to line.itemName,
             "qualityCategory" to line.qualityCategory,
             "coconutType" to line.qualityCategory,
-            "stockId" to line.stockId.ifEmpty { "sto-25-0" },
+            "stockId" to line.stockId.ifEmpty { "TOTAL_STOCK" },
             "bags" to line.bags,
             "bagCharges" to line.bagCharges,
             "qtyKgs" to line.kgs,
@@ -2061,7 +2107,33 @@ class SalesActivity : AppCompatActivity() {
             gpayAmt = effectiveGpay
         )
 
-        if (line.stockId.isNotEmpty()) {
+        if (line.itemName.equals("COCONUT", true)) {
+            // COCONUT: Automatically deduct sold KGs across available coconut stock batches (FIFO)
+            var remainingToDeduct = line.kgs
+            val cocoBatches = allBatches.filter { it.itemName.equals("COCONUT", true) && it.grossKgs > 0.005 }
+            for (bObj in cocoBatches) {
+                if (remainingToDeduct <= 0.005) break
+                val deductHere = minOf(bObj.grossKgs, remainingToDeduct)
+                remainingToDeduct -= deductHere
+
+                val updatedGross = (bObj.grossKgs - deductHere).coerceAtLeast(0.0)
+                val updatedNet = (bObj.netKgs - deductHere).coerceAtLeast(0.0)
+                val batchRef = db.collection("stock_batches").document(bObj.id)
+                batch.update(
+                    batchRef,
+                    mapOf(
+                        "grossKgs" to updatedGross,
+                        "availableKgs" to updatedGross,
+                        "balanceKgs" to updatedGross,
+                        "totalKgs" to updatedGross,
+                        "kgs" to updatedGross,
+                        "netKgs" to updatedNet,
+                        "status" to if (updatedGross <= 0.005) "SOLD_OUT" else "ACTIVE"
+                    )
+                )
+            }
+        } else if (line.stockId.isNotEmpty()) {
+            // ONION & OTHERS: Deduct from selected Stock ID batch
             val batchObj = allBatches.firstOrNull { it.id == line.stockId }
             if (batchObj != null) {
                 val updatedGross = (batchObj.grossKgs - line.kgs).coerceAtLeast(0.0)
