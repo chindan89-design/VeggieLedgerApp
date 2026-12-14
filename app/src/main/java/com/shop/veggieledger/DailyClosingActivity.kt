@@ -12,6 +12,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TableLayout
@@ -24,6 +25,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TreeMap
 import kotlin.math.abs
 
 class DailyClosingActivity : AppCompatActivity() {
@@ -37,6 +39,44 @@ class DailyClosingActivity : AppCompatActivity() {
     private var selectedDateStr: String = ""
     private var lastA4Html: String = ""
 
+    data class SaleLineItem(
+        val billNo: String,
+        val billNumInt: Int,
+        val name: String,
+        val itemName: String,
+        val bags: Int,
+        val kgs: Double,
+        val rate: Double,
+        val amount: Double,
+        val cash: Double,
+        val gpay: Double,
+        val credit: Double
+    )
+
+    data class PurchaseDetailRow(
+        val supplier: String,
+        val nos: Int,
+        val grossKgs: Double,
+        val kudumiKgs: Double,
+        val netKgs: Double,
+        val rate: Double,
+        val amount: Double
+    )
+
+    data class PartyOsRow(
+        val name: String,
+        val opBal: Double,
+        val txnAmt: Double,
+        val paidAmt: Double,
+        val clBal: Double
+    )
+
+    data class ReceiptPartyRow(
+        val name: String,
+        val cash: Double,
+        val bankGpay: Double
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportActionBar?.title = "Daily Account Closing Report"
@@ -49,7 +89,14 @@ class DailyClosingActivity : AppCompatActivity() {
     }
 
     private fun fmt(v: Double): String {
-        return if (abs(v) < 0.005) "-" else String.format(Locale.US, "%.2f", v)
+        return if (abs(v) < 0.005) "-" else {
+            if (abs(v - v.toLong()) < 0.005) v.toLong().toString()
+            else String.format(Locale.US, "%.2f", v)
+        }
+    }
+
+    private fun fmtDec(v: Double): String {
+        return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%.2f", v)
     }
 
     private fun safeDouble(doc: DocumentSnapshot, vararg keys: String): Double {
@@ -72,6 +119,10 @@ class DailyClosingActivity : AppCompatActivity() {
             if (!s.isNullOrEmpty() && !s.equals("null", ignoreCase = true)) return s
         }
         return ""
+    }
+
+    private fun normName(raw: String): String {
+        return raw.trim().replace("\\s+".toRegex(), " ").lowercase(Locale.getDefault())
     }
 
     private fun extractYmd(doc: DocumentSnapshot): Int {
@@ -119,8 +170,10 @@ class DailyClosingActivity : AppCompatActivity() {
 
     private fun isAutoSaleReceipt(doc: DocumentSnapshot): Boolean {
         if (doc.getBoolean("isAutoCashSaleReceipt") == true) return true
+        val src = safeString(doc, "source")
+        if (src.equals("AUTO_SALES", ignoreCase = true)) return true
         val recNo = safeString(doc, "receiptNo").uppercase(Locale.getDefault())
-        return recNo.startsWith("AUTO-")
+        return recNo.startsWith("AUTO-") || recNo.startsWith("REC-SAL-")
     }
 
     private fun extractSaleBreakdown(doc: DocumentSnapshot): Triple<Double, Double, Double> {
@@ -141,10 +194,21 @@ class DailyClosingActivity : AppCompatActivity() {
         }
     }
 
+    private fun extractExpenseItemLabel(doc: DocumentSnapshot, category: String): String {
+        val keys = listOf("expense", "expenseName", "account", "head", "title", "name", "description", "remarks", "particulars", "note")
+        val parts = ArrayList<String>()
+        for (k in keys) {
+            val v = safeString(doc, k)
+            if (v.isEmpty() || v == "-" || v.equals(category, true) || v.equals("Cash", true) || v.equals("Bank", true) || v.equals("GPay", true)) continue
+            if (parts.none { it.equals(v, true) }) parts.add(v)
+        }
+        return if (parts.isNotEmpty()) parts.joinToString(" ") else category
+    }
+
     private fun buildBaseUi(cal: Calendar) {
         val rootScroll = ScrollView(this)
         rootScroll.setBackgroundColor(Color.parseColor("#ECEFF1"))
-        rootScroll.setPadding(14, 14, 14, 14)
+        rootScroll.setPadding(12, 12, 12, 18)
 
         val mainCol = LinearLayout(this)
         mainCol.orientation = LinearLayout.VERTICAL
@@ -153,21 +217,21 @@ class DailyClosingActivity : AppCompatActivity() {
         val topCard = LinearLayout(this)
         topCard.orientation = LinearLayout.VERTICAL
         topCard.setBackgroundColor(Color.WHITE)
-        topCard.setPadding(16, 16, 16, 16)
+        topCard.setPadding(14, 14, 14, 14)
         val topLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        topLp.setMargins(0, 0, 0, 12)
+        topLp.setMargins(0, 0, 0, 10)
         topCard.layoutParams = topLp
 
         val tvHeading = TextView(this)
-        tvHeading.text = "THIRUVENI COCONUTS - DAILY CLOSING REPORT"
+        tvHeading.text = "THIRUVENI COCONUTS - DAYBOOK REPORT"
         tvHeading.textSize = 15.5f
         tvHeading.setTypeface(null, Typeface.BOLD)
         tvHeading.setTextColor(Color.parseColor("#1B5E20"))
         tvHeading.gravity = Gravity.CENTER
-        tvHeading.setPadding(0, 0, 0, 10)
+        tvHeading.setPadding(0, 0, 0, 8)
         topCard.addView(tvHeading)
 
         val rowCtrl = LinearLayout(this)
@@ -193,7 +257,7 @@ class DailyClosingActivity : AppCompatActivity() {
         }
 
         val btnPrint = Button(this)
-        btnPrint.text = "PRINT A4 REPORT"
+        btnPrint.text = "PRINT 1-PAGE A4"
         btnPrint.setBackgroundColor(Color.parseColor("#E65100"))
         btnPrint.setTextColor(Color.WHITE)
         btnPrint.setTypeface(null, Typeface.BOLD)
@@ -214,135 +278,94 @@ class DailyClosingActivity : AppCompatActivity() {
         setContentView(rootScroll)
     }
 
-    private fun addTwoColCard(title: String, rows: List<Pair<String, String>>, highlightLastRow: Boolean = false) {
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundColor(Color.WHITE)
-        card.setPadding(14, 12, 14, 12)
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.setMargins(0, 0, 0, 10)
-        card.layoutParams = lp
+    private fun makeCell(
+        text: String,
+        right: Boolean,
+        bold: Boolean,
+        bg: Int,
+        textColor: Int = Color.BLACK
+    ): TextView {
+        return TextView(this).apply {
+            this.text = text
+            setTextColor(textColor)
+            setBackgroundColor(bg)
+            textSize = 12f
+            setPadding(10, 8, 10, 8)
+            gravity = if (right) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+            if (bold) setTypeface(null, Typeface.BOLD)
+            layoutParams = TableRow.LayoutParams(
+                TableRow.LayoutParams.WRAP_CONTENT,
+                TableRow.LayoutParams.MATCH_PARENT
+            ).apply {
+                setMargins(1, 1, 1, 1)
+            }
+        }
+    }
 
-        val tvSec = TextView(this)
-        tvSec.text = title
-        tvSec.textSize = 13.5f
-        tvSec.setTypeface(null, Typeface.BOLD)
-        tvSec.setTextColor(Color.WHITE)
-        tvSec.setBackgroundColor(Color.parseColor("#1B5E20"))
-        tvSec.setPadding(12, 9, 12, 9)
+    private fun addMultiColCard(
+        title: String,
+        headers: List<String>,
+        rightCols: Set<Int>,
+        rows: List<List<String>>,
+        highlightLastRow: Boolean = false
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(12, 10, 12, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, 10)
+            }
+        }
+
+        val tvSec = TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#1B5E20"))
+            setPadding(10, 8, 10, 8)
+        }
         card.addView(tvSec)
 
-        val tbl = TableLayout(this)
-        tbl.setBackgroundColor(Color.BLACK)
-        tbl.setPadding(1, 1, 1, 1)
-        tbl.isStretchAllColumns = true
+        val hScroll = HorizontalScrollView(this)
+        val tbl = TableLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            setPadding(1, 1, 1, 1)
+        }
 
-        for (i in rows.indices) {
-            val isLast = (i == rows.size - 1) && highlightLastRow
-            val bg = if (isLast) Color.parseColor("#FFF9C4") else if (i % 2 == 0) Color.WHITE else Color.parseColor("#F9FBE7")
+        if (headers.isNotEmpty()) {
+            val hdrRow = TableRow(this).apply { setBackgroundColor(Color.BLACK) }
+            headers.forEachIndexed { cIdx, h ->
+                hdrRow.addView(makeCell(h, cIdx in rightCols, true, Color.parseColor("#E0E0E0")))
+            }
+            tbl.addView(hdrRow)
+        }
 
-            val tr = TableRow(this)
-            tr.setBackgroundColor(Color.BLACK)
-
-            val tvL = TextView(this)
-            tvL.text = rows[i].first
-            tvL.setTextColor(Color.BLACK)
-            tvL.setBackgroundColor(bg)
-            tvL.textSize = 13.5f
-            tvL.setPadding(12, 10, 12, 10)
-            if (isLast) tvL.setTypeface(null, Typeface.BOLD)
-            val lp1 = TableRow.LayoutParams(0, TableRow.LayoutParams.MATCH_PARENT, 1.3f)
-            lp1.setMargins(1, 1, 1, 1)
-            tvL.layoutParams = lp1
-
-            val tvR = TextView(this)
-            tvR.text = rows[i].second
-            tvR.setTextColor(if (isLast) Color.parseColor("#D84315") else Color.BLACK)
-            tvR.setBackgroundColor(bg)
-            tvR.textSize = 13.5f
-            tvR.gravity = Gravity.END
-            tvR.setPadding(12, 10, 12, 10)
-            tvR.setTypeface(null, Typeface.BOLD)
-            val lp2 = TableRow.LayoutParams(0, TableRow.LayoutParams.MATCH_PARENT, 0.7f)
-            lp2.setMargins(1, 1, 1, 1)
-            tvR.layoutParams = lp2
-
-            tr.addView(tvL)
-            tr.addView(tvR)
+        rows.forEachIndexed { rIdx, r ->
+            val isLast = (rIdx == rows.size - 1) && highlightLastRow
+            val bg = if (isLast) Color.parseColor("#FFF9C4") else if (rIdx % 2 == 0) Color.WHITE else Color.parseColor("#F8FAFC")
+            val tr = TableRow(this).apply { setBackgroundColor(Color.BLACK) }
+            r.forEachIndexed { cIdx, cellVal ->
+                tr.addView(makeCell(cellVal, cIdx in rightCols, isLast || cIdx == 0, bg))
+            }
             tbl.addView(tr)
         }
 
-        card.addView(tbl)
+        hScroll.addView(tbl)
+        card.addView(hScroll)
         containerLayout.addView(card)
-    }
-
-    private fun addThreeColCreditRecCard(cashAmt: Double, gpayAmt: Double) {
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundColor(Color.WHITE)
-        card.setPadding(14, 12, 14, 12)
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.setMargins(0, 0, 0, 10)
-        card.layoutParams = lp
-
-        val tvSec = TextView(this)
-        tvSec.text = "3. CREDIT BILL RECEIVED (CASH & GPAY)"
-        tvSec.textSize = 13.5f
-        tvSec.setTypeface(null, Typeface.BOLD)
-        tvSec.setTextColor(Color.WHITE)
-        tvSec.setBackgroundColor(Color.parseColor("#1B5E20"))
-        tvSec.setPadding(12, 9, 12, 9)
-        card.addView(tvSec)
-
-        val tbl = TableLayout(this)
-        tbl.setBackgroundColor(Color.BLACK)
-        tbl.setPadding(1, 1, 1, 1)
-        tbl.isStretchAllColumns = true
-
-        val hdr = TableRow(this)
-        hdr.setBackgroundColor(Color.BLACK)
-        hdr.addView(makeGridCell("PARTICULARS", false, true, Color.parseColor("#E0E0E0"), 1.2f))
-        hdr.addView(makeGridCell("CASH", true, true, Color.parseColor("#E0E0E0"), 0.9f))
-        hdr.addView(makeGridCell("GPAY", true, true, Color.parseColor("#E0E0E0"), 0.9f))
-        tbl.addView(hdr)
-
-        val valRow = TableRow(this)
-        valRow.setBackgroundColor(Color.BLACK)
-        valRow.addView(makeGridCell("Credit Bill Received", false, true, Color.parseColor("#FFF9C4"), 1.2f))
-        valRow.addView(makeGridCell(fmt(cashAmt), true, true, Color.parseColor("#FFF9C4"), 0.9f))
-        valRow.addView(makeGridCell(fmt(gpayAmt), true, true, Color.parseColor("#FFF9C4"), 0.9f))
-        tbl.addView(valRow)
-
-        card.addView(tbl)
-        containerLayout.addView(card)
-    }
-
-    private fun makeGridCell(text: String, right: Boolean, bold: Boolean, bg: Int, weight: Float): TextView {
-        val tv = TextView(this)
-        tv.text = text
-        tv.setTextColor(Color.BLACK)
-        tv.setBackgroundColor(bg)
-        tv.textSize = 13.5f
-        tv.setPadding(10, 10, 10, 10)
-        tv.gravity = if (right) Gravity.END else Gravity.START
-        if (bold) tv.setTypeface(null, Typeface.BOLD)
-        val lp = TableRow.LayoutParams(0, TableRow.LayoutParams.MATCH_PARENT, weight)
-        lp.setMargins(1, 1, 1, 1)
-        tv.layoutParams = lp
-        return tv
     }
 
     private fun loadAllSectionsData() {
         containerLayout.removeAllViews()
-        val loadingTv = TextView(this)
-        loadingTv.text = "Generating Daily Closing Report for $selectedDateStr..."
-        loadingTv.setPadding(16, 16, 16, 16)
+        val loadingTv = TextView(this).apply {
+            text = "Generating Single-Page Daybook Report for $selectedDateStr..."
+            setPadding(16, 16, 16, 16)
+        }
         containerLayout.addView(loadingTv)
 
         val targetYmd = dateToYmd(selectedDateStr)
@@ -356,100 +379,23 @@ class DailyClosingActivity : AppCompatActivity() {
                                 db.collection("customers").get().addOnSuccessListener { custSnap ->
                                     db.collection("stock_batches").get().addOnSuccessListener { stockSnap ->
 
-                                        // 1. PURCHASE DETAILS
-                                        var purCash = 0.0
-                                        var purCredit = 0.0
-                                        var totalPurAll = 0.0
-                                        var prevCashPurOut = 0.0
-                                        var todayCashPurOut = 0.0
+                                        // ====================================================
+                                        // 0. SALES LEDGER (BILL NO SORTED) + RATE-WISE SUMMARY
+                                        // ====================================================
+                                        val todaySalesList = ArrayList<SaleLineItem>()
+                                        val onionTodayRows = ArrayList<SaleLineItem>()
+                                        val rateSummaryMap = TreeMap<Double, DoubleArray>(compareByDescending { it })
 
-                                        for (doc in purSnap) {
-                                            val dYmd = extractYmd(doc)
-                                            val tot = safeDouble(doc, "grandTotal", "amount")
-                                            val mode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Credit" }
-                                            val isCashPur = mode.equals("Cash", ignoreCase = true)
-
-                                            if (dYmd in 1..targetYmd) totalPurAll += tot
-                                            if (dYmd in 1 until targetYmd && isCashPur) {
-                                                prevCashPurOut += tot
-                                            }
-                                            if (dYmd == targetYmd) {
-                                                if (isCashPur) {
-                                                    purCash += tot
-                                                    todayCashPurOut += tot
-                                                } else {
-                                                    purCredit += tot
-                                                }
-                                            }
-                                        }
-                                        val todayPurchaseTot = purCash + purCredit
-
-                                        // 2. SUPPLIER OUTSTANDING & CASH PAYMENTS
-                                        var supMasterOp = 0.0
-                                        for (doc in supSnap) {
-                                            supMasterOp += safeDouble(doc, "opbal", "openingBalance")
-                                        }
-                                        var totalSupPaid = 0.0
-                                        var prevCashSupPayOut = 0.0
-                                        var todayCashSupPayOut = 0.0
-
-                                        for (doc in paySnap) {
-                                            val dYmd = extractYmd(doc)
-                                            val amt = safeDouble(doc, "amount", "totalSettled")
-                                            val disc = safeDouble(doc, "discount")
-                                            val pMode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Cash" }
-                                            val isCashMode = pMode.equals("Cash", ignoreCase = true)
-
-                                            if (dYmd in 1..targetYmd) {
-                                                totalSupPaid += amt + disc
-                                            }
-                                            if (dYmd in 1 until targetYmd && isCashMode) {
-                                                prevCashSupPayOut += amt
-                                            }
-                                            if (dYmd == targetYmd && isCashMode) {
-                                                todayCashSupPayOut += amt
-                                            }
-                                        }
-                                        totalSupPaid += prevCashPurOut + todayCashPurOut
-                                        val supplierClosingOut = (supMasterOp + totalPurAll - totalSupPaid).coerceAtLeast(0.0)
-
-                                        // 3. CREDIT BILL RECEIVED (Exclude Auto-Cash-Sale receipts to prevent double count)
-                                        var creditRecCash = 0.0
-                                        var creditRecGpay = 0.0
-                                        var prevCreditRecCash = 0.0
-                                        var prevCreditRecGpay = 0.0
-                                        var todayCustDiscount = 0.0
-                                        var prevCustDiscount = 0.0
-                                        val receiptLinkedBills = HashSet<String>()
-
-                                        for (doc in recSnap) {
-                                            val dYmd = extractYmd(doc)
-                                            val linked = safeString(doc, "billNo", "saleId").lowercase(Locale.getDefault())
-                                            if (linked.isNotEmpty()) receiptLinkedBills.add(linked)
-
-                                            if (isAutoSaleReceipt(doc)) continue
-
-                                            val mode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Cash" }
-                                            val amt = safeDouble(doc, "amount", "paidAmount")
-                                            val disc = safeDouble(doc, "discount")
-                                            val isGpay = mode.contains("GPay", true) || mode.contains("UPI", true) || mode.contains("Bank", true)
-
-                                            if (dYmd in 1 until targetYmd) {
-                                                prevCustDiscount += disc
-                                                if (isGpay) prevCreditRecGpay += amt else prevCreditRecCash += amt
-                                            } else if (dYmd == targetYmd) {
-                                                todayCustDiscount += disc
-                                                if (isGpay) creditRecGpay += amt else creditRecCash += amt
-                                            }
-                                        }
-
-                                        // 4. SALES (Supports Split Cash + GPay + Credit & Numeric Dates)
                                         var cashSales = 0.0
                                         var gpaySales = 0.0
                                         var creditSales = 0.0
                                         var prevCashSales = 0.0
                                         var prevGpaySales = 0.0
                                         var prevSalesAll = 0.0
+                                        var prevCocoSalesKgs = 0.0
+                                        var todayCocoSalesKgs = 0.0
+                                        var prevOnionSalesKgs = 0.0
+                                        var prevOnionSalesBags = 0
 
                                         for (doc in salSnap) {
                                             val dYmd = extractYmd(doc)
@@ -457,29 +403,253 @@ class DailyClosingActivity : AppCompatActivity() {
 
                                             val (sCash, sGpay, sCredit) = extractSaleBreakdown(doc)
                                             val tot = sCash + sGpay + sCredit
+                                            val itemNm = safeString(doc, "itemName").ifEmpty { "COCONUT" }
+                                            val isOnion = itemNm.equals("Onion", ignoreCase = true)
+                                            val kgs = safeDouble(doc, "qtyKgs", "netKgs", "kgs", "qty", "quantity")
+                                            val rate = safeDouble(doc, "rate", "ratePerKg", "price")
+                                            val bags = safeDouble(doc, "bags").toInt()
 
                                             if (dYmd < targetYmd) {
                                                 prevSalesAll += tot
                                                 prevCashSales += sCash
                                                 prevGpaySales += sGpay
+                                                if (isOnion) {
+                                                    prevOnionSalesKgs += kgs
+                                                    prevOnionSalesBags += bags
+                                                } else {
+                                                    prevCocoSalesKgs += kgs
+                                                }
                                             } else {
                                                 cashSales += sCash
                                                 gpaySales += sGpay
                                                 creditSales += sCredit
+                                                if (!isOnion) todayCocoSalesKgs += kgs
+
+                                                val bNo = safeString(doc, "billNo").ifEmpty { doc.id }
+                                                val bNum = bNo.filter { it.isDigit() }.toIntOrNull() ?: Int.MAX_VALUE
+                                                val rawParty = safeString(doc, "customerName", "name", "partyName").ifEmpty { "Cash" }
+                                                val cPerson = safeString(doc, "cashPersonName")
+                                                val dispParty = if (rawParty.equals("Cash", true) && cPerson.isNotEmpty()) {
+                                                    "Cash ($cPerson)"
+                                                } else {
+                                                    rawParty
+                                                }
+
+                                                val line = SaleLineItem(
+                                                    billNo = bNo,
+                                                    billNumInt = bNum,
+                                                    name = dispParty,
+                                                    itemName = itemNm,
+                                                    bags = bags,
+                                                    kgs = kgs,
+                                                    rate = rate,
+                                                    amount = tot,
+                                                    cash = sCash,
+                                                    gpay = sGpay,
+                                                    credit = sCredit
+                                                )
+                                                todaySalesList.add(line)
+                                                if (isOnion) onionTodayRows.add(line)
+
+                                                val arr = rateSummaryMap.getOrPut(rate) { doubleArrayOf(0.0, 0.0, 0.0) }
+                                                arr[0] += kgs
+                                                arr[1] += (kgs * rate)
+                                                arr[2] += tot
                                             }
                                         }
+
+                                        todaySalesList.sortWith(
+                                            compareBy<SaleLineItem> { it.billNumInt }.thenBy { it.billNo }
+                                        )
                                         val todaySalesTotal = cashSales + gpaySales + creditSales
 
-                                        // 5. CASH RECEIVED TODAY
-                                        val cashReceivedTotal = cashSales + creditRecCash
+                                        // ====================================================
+                                        // 1. PURCHASE DETAILS & 2. PARTY OUTSTANDING (SUPPLIER)
+                                        // ====================================================
+                                        val todayPurchases = ArrayList<PurchaseDetailRow>()
+                                        var purCash = 0.0
+                                        var purCredit = 0.0
+                                        var totalPurAll = 0.0
+                                        var prevCashPurOut = 0.0
+                                        var todayCashPurOut = 0.0
+                                        var prevCocoPurKgs = 0.0
+                                        var todayCocoPurKgs = 0.0
+                                        var prevOnionPurKgs = 0.0
+                                        var prevOnionPurBags = 0
+                                        var todayOnionPurKgs = 0.0
+                                        var todayOnionPurBags = 0
 
-                                        // 6. EXPENSES & OTHER INCOME
+                                        val supOpMap = LinkedHashMap<String, Double>()
+                                        val supDispName = LinkedHashMap<String, String>()
+                                        val supPrevPur = HashMap<String, Double>()
+                                        val supTodayPur = HashMap<String, Double>()
+                                        val supPrevPaid = HashMap<String, Double>()
+                                        val supTodayPaid = HashMap<String, Double>()
+
+                                        for (doc in supSnap) {
+                                            val nm = safeString(doc, "name", "supplierName")
+                                            if (nm.isEmpty()) continue
+                                            val k = normName(nm)
+                                            supDispName[k] = nm
+                                            supOpMap[k] = safeDouble(doc, "opbal", "openingBalance")
+                                        }
+
+                                        for (doc in purSnap) {
+                                            val dYmd = extractYmd(doc)
+                                            if (dYmd <= 0 || dYmd > targetYmd) continue
+
+                                            val tot = safeDouble(doc, "grandTotal", "amount")
+                                            val mode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Credit" }
+                                            val isCashPur = mode.equals("Cash", ignoreCase = true)
+                                            val supNm = safeString(doc, "supplierName", "name").ifEmpty { "Supplier" }
+                                            val sKey = normName(supNm)
+                                            supDispName.putIfAbsent(sKey, supNm)
+
+                                            val itm = safeString(doc, "itemName").ifEmpty { "COCONUT" }
+                                            val isOnion = itm.equals("Onion", ignoreCase = true)
+                                            val netKgs = safeDouble(doc, "totalKgs", "kgs", "netKgs")
+                                            val grossKgs = safeDouble(doc, "grossKgs").let { if (it > 0.0) it else netKgs }
+                                            val kudumiKgs = safeDouble(doc, "kudumiKgs")
+                                            val nos = safeDouble(doc, "coconutNos", "totalCoconutNos", "nos").toInt()
+                                            val bags = safeDouble(doc, "totalBags", "bags").toInt()
+                                            val rt = safeDouble(doc, "rate", "ratePerKg")
+
+                                            totalPurAll += tot
+                                            if (dYmd < targetYmd) {
+                                                supPrevPur[sKey] = (supPrevPur[sKey] ?: 0.0) + tot
+                                                if (isCashPur) {
+                                                    prevCashPurOut += tot
+                                                    supPrevPaid[sKey] = (supPrevPaid[sKey] ?: 0.0) + tot
+                                                }
+                                                if (isOnion) {
+                                                    prevOnionPurKgs += netKgs
+                                                    prevOnionPurBags += bags
+                                                } else {
+                                                    prevCocoPurKgs += netKgs
+                                                }
+                                            } else {
+                                                supTodayPur[sKey] = (supTodayPur[sKey] ?: 0.0) + tot
+                                                if (isCashPur) {
+                                                    purCash += tot
+                                                    todayCashPurOut += tot
+                                                    supTodayPaid[sKey] = (supTodayPaid[sKey] ?: 0.0) + tot
+                                                } else {
+                                                    purCredit += tot
+                                                }
+                                                if (isOnion) {
+                                                    todayOnionPurKgs += netKgs
+                                                    todayOnionPurBags += bags
+                                                } else {
+                                                    todayCocoPurKgs += netKgs
+                                                }
+                                                todayPurchases.add(
+                                                    PurchaseDetailRow(
+                                                        supplier = supNm,
+                                                        nos = nos,
+                                                        grossKgs = grossKgs,
+                                                        kudumiKgs = kudumiKgs,
+                                                        netKgs = netKgs,
+                                                        rate = rt,
+                                                        amount = tot
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        val todayPurchaseTot = purCash + purCredit
+
+                                        var prevCashSupPayOut = 0.0
+                                        var todayCashSupPayOut = 0.0
+                                        for (doc in paySnap) {
+                                            val dYmd = extractYmd(doc)
+                                            if (dYmd <= 0 || dYmd > targetYmd) continue
+
+                                            val amt = safeDouble(doc, "amount", "totalSettled")
+                                            val disc = safeDouble(doc, "discount")
+                                            val pMode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Cash" }
+                                            val isCashMode = pMode.equals("Cash", ignoreCase = true)
+                                            val supNm = safeString(doc, "supplierName", "name")
+                                            val sKey = normName(supNm)
+
+                                            if (dYmd < targetYmd) {
+                                                if (sKey.isNotEmpty()) supPrevPaid[sKey] = (supPrevPaid[sKey] ?: 0.0) + amt + disc
+                                                if (isCashMode) prevCashSupPayOut += amt
+                                            } else {
+                                                if (sKey.isNotEmpty()) supTodayPaid[sKey] = (supTodayPaid[sKey] ?: 0.0) + amt + disc
+                                                if (isCashMode) todayCashSupPayOut += amt
+                                            }
+                                        }
+
+                                        val partyOsRows = ArrayList<PartyOsRow>()
+                                        val allSupKeys = (supOpMap.keys + supPrevPur.keys + supTodayPur.keys + supTodayPaid.keys).toSet()
+                                        for (k in allSupKeys) {
+                                            val op = ((supOpMap[k] ?: 0.0) + (supPrevPur[k] ?: 0.0) - (supPrevPaid[k] ?: 0.0)).coerceAtLeast(0.0)
+                                            val pur = supTodayPur[k] ?: 0.0
+                                            val pay = supTodayPaid[k] ?: 0.0
+                                            val cl = (op + pur - pay).coerceAtLeast(0.0)
+                                            if (op > 0.0 || pur > 0.0 || pay > 0.0 || cl > 0.0) {
+                                                partyOsRows.add(PartyOsRow(supDispName[k] ?: k, op, pur, pay, cl))
+                                            }
+                                        }
+
+                                        // ====================================================
+                                        // 3. CREDIT BILL RECEIVED (CASH & BANK/GPAY)
+                                        // ====================================================
+                                        val receiptRowsToday = ArrayList<ReceiptPartyRow>()
+                                        var creditRecCash = 0.0
+                                        var creditRecGpay = 0.0
+                                        var prevCreditRecCash = 0.0
+                                        var prevCreditRecGpay = 0.0
+                                        var todayCustDiscount = 0.0
+                                        var prevCustDiscount = 0.0
+
+                                        val custTodayInc = HashMap<String, Double>()
+                                        val custPrevInc = HashMap<String, Double>()
+
+                                        for (doc in recSnap) {
+                                            val dYmd = extractYmd(doc)
+                                            if (dYmd <= 0 || dYmd > targetYmd) continue
+                                            if (isAutoSaleReceipt(doc)) continue
+
+                                            val mode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Cash" }
+                                            val amt = safeDouble(doc, "amount", "paidAmount")
+                                            val disc = safeDouble(doc, "discount")
+                                            val isGpay = mode.contains("GPay", true) || mode.contains("UPI", true) || mode.contains("Bank", true)
+                                            val cNm = safeString(doc, "customerName", "name", "partyName").ifEmpty { "Customer" }
+                                            val cKey = normName(cNm)
+
+                                            if (dYmd < targetYmd) {
+                                                prevCustDiscount += disc
+                                                if (cKey.isNotEmpty() && cKey != "cash") {
+                                                    custPrevInc[cKey] = (custPrevInc[cKey] ?: 0.0) + amt + disc
+                                                }
+                                                if (isGpay) prevCreditRecGpay += amt else prevCreditRecCash += amt
+                                            } else {
+                                                todayCustDiscount += disc
+                                                if (cKey.isNotEmpty() && cKey != "cash") {
+                                                    custTodayInc[cKey] = (custTodayInc[cKey] ?: 0.0) + amt + disc
+                                                }
+                                                if (isGpay) {
+                                                    creditRecGpay += amt
+                                                    receiptRowsToday.add(ReceiptPartyRow(cNm, 0.0, amt))
+                                                } else {
+                                                    creditRecCash += amt
+                                                    receiptRowsToday.add(ReceiptPartyRow(cNm, amt, 0.0))
+                                                }
+                                            }
+                                        }
+
+                                        // ====================================================
+                                        // 6. EXPENSES & 7. OTHER INCOMES (ITEMIZED)
+                                        // ====================================================
+                                        val otherExpItems = ArrayList<Pair<String, Double>>()
+                                        val vehicleExpItems = ArrayList<Pair<String, Double>>()
+                                        val shopExpItems = ArrayList<Pair<String, Double>>()
+                                        val otherIncomeItems = ArrayList<Pair<String, Double>>()
+
                                         var otherExp = 0.0
                                         var shopExp = 0.0
                                         var vehicleExp = 0.0
                                         var otherCashIncome = 0.0
-                                        var otherBankIncome = 0.0
-
                                         var prevCashExpenses = 0.0
                                         var prevOtherCashIncome = 0.0
                                         var todayCashExpenses = 0.0
@@ -493,6 +663,7 @@ class DailyClosingActivity : AppCompatActivity() {
                                             val amt = safeDouble(doc, "amount", "expenseAmount")
                                             val mode = safeString(doc, "payMode", "paymentMode").ifEmpty { "Cash" }
                                             val isCashMode = mode.equals("Cash", ignoreCase = true)
+                                            if (amt <= 0.0) continue
 
                                             if (dYmd < targetYmd) {
                                                 if (type.equals("Income", ignoreCase = true)) {
@@ -501,151 +672,366 @@ class DailyClosingActivity : AppCompatActivity() {
                                                     if (isCashMode) prevCashExpenses += amt
                                                 }
                                             } else {
+                                                val lbl = extractExpenseItemLabel(doc, cat)
                                                 if (type.equals("Income", ignoreCase = true)) {
-                                                    if (mode.equals("Bank", ignoreCase = true)) otherBankIncome += amt
-                                                    else otherCashIncome += amt
+                                                    if (isCashMode) otherCashIncome += amt
+                                                    otherIncomeItems.add(lbl to amt)
                                                 } else {
                                                     if (isCashMode) todayCashExpenses += amt
                                                     when {
-                                                        cat.equals("Shop Expenses", ignoreCase = true) -> shopExp += amt
-                                                        cat.equals("Vehicle Expenses", ignoreCase = true) -> vehicleExp += amt
-                                                        else -> otherExp += amt
+                                                        cat.contains("Shop", ignoreCase = true) -> {
+                                                            shopExp += amt
+                                                            shopExpItems.add(lbl to amt)
+                                                        }
+                                                        cat.contains("Vehicle", ignoreCase = true) -> {
+                                                            vehicleExp += amt
+                                                            vehicleExpItems.add(lbl to amt)
+                                                        }
+                                                        else -> {
+                                                            otherExp += amt
+                                                            otherExpItems.add(lbl to amt)
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                         val totalExpenses = otherExp + shopExp + vehicleExp
 
-                                        // 7. OPENING CASH + COLLECTION & TODAY CLOSING BALANCE
+                                        // ====================================================
+                                        // 7. COLLECTION & CASH CLOSING
+                                        // ====================================================
                                         val openingCashBalance = (
                                             (prevCashSales + prevCreditRecCash + prevOtherCashIncome) -
                                                 (prevCashExpenses + prevCashPurOut + prevCashSupPayOut)
                                             ).coerceAtLeast(0.0)
 
-                                        val collectionTotal = cashSales + creditRecCash + otherCashIncome
+                                        val collectionTotal = openingCashBalance + cashSales + creditRecCash + otherCashIncome
                                         val todayCashOutflow = todayCashExpenses + todayCashPurOut + todayCashSupPayOut
-                                        val todayClosingBalance = openingCashBalance + collectionTotal - todayCashOutflow
+                                        val todayClosingBalance = collectionTotal - todayCashOutflow
 
-                                        // 8. STOCK INQUIRY
-                                        val stockMap = HashMap<String, Pair<Int, Double>>()
-                                        for (doc in stockSnap) {
-                                            val iName = safeString(doc, "itemName", "name")
-                                            if (iName.isEmpty()) continue
-                                            val bgs = safeDouble(doc, "availableBags", "bags").toInt()
-                                            val kgs = safeDouble(doc, "grossKgs", "availableKgs", "netKgs")
-                                            if (kgs <= 0.005 && bgs <= 0) continue
-                                            val curr = stockMap[iName] ?: Pair(0, 0.0)
-                                            stockMap[iName] = Pair(curr.first + bgs, curr.second + kgs)
-                                        }
+                                        // ====================================================
+                                        // 8. STOCK DETAILS (COCONUT)
+                                        // ====================================================
+                                        val opCocoStock = (prevCocoPurKgs - prevCocoSalesKgs).coerceAtLeast(0.0)
+                                        val totalCocoAvail = opCocoStock + todayCocoPurKgs
+                                        val clCocoStock = (totalCocoAvail - todayCocoSalesKgs).coerceAtLeast(0.0)
 
-                                        // 9. INCOME DETAILS
+                                        // ====================================================
+                                        // 9. INCOME & 10. OUTSTANDING & 11. PROFIT & LOSS
+                                        // ====================================================
                                         val incomeDetailsTotal = cashSales + gpaySales + creditRecCash + creditRecGpay
 
-                                        // 10. CUSTOMER OUTSTANDING (VERTICAL)
                                         var custMasterOp = 0.0
+                                        val custOpMap = LinkedHashMap<String, Double>()
+                                        val custDispMap = LinkedHashMap<String, String>()
                                         for (doc in custSnap) {
-                                            custMasterOp += safeDouble(doc, "opbal", "openingBalance")
+                                            val nm = safeString(doc, "name", "customerName")
+                                            if (nm.isEmpty() || nm.equals("Cash", true)) continue
+                                            val k = normName(nm)
+                                            val op = safeDouble(doc, "opbal", "openingBalance")
+                                            custDispMap[k] = nm
+                                            custOpMap[k] = op
+                                            custMasterOp += op
                                         }
+
+                                        val custPrevSales = HashMap<String, Double>()
+                                        val custTodaySales = HashMap<String, Double>()
+                                        for (doc in salSnap) {
+                                            val dYmd = extractYmd(doc)
+                                            if (dYmd <= 0 || dYmd > targetYmd) continue
+                                            val cNm = safeString(doc, "customerName", "name", "partyName")
+                                            if (cNm.isEmpty() || cNm.equals("Cash", true)) continue
+                                            val k = normName(cNm)
+                                            custDispMap.putIfAbsent(k, cNm)
+                                            val (sc, sg, scr) = extractSaleBreakdown(doc)
+                                            val tot = sc + sg + scr
+                                            if (dYmd < targetYmd) {
+                                                custPrevSales[k] = (custPrevSales[k] ?: 0.0) + tot
+                                                custPrevInc[k] = (custPrevInc[k] ?: 0.0) + sc + sg
+                                            } else {
+                                                custTodaySales[k] = (custTodaySales[k] ?: 0.0) + tot
+                                                custTodayInc[k] = (custTodayInc[k] ?: 0.0) + sc + sg
+                                            }
+                                        }
+
                                         val prevIncAll = prevCashSales + prevGpaySales + prevCreditRecCash + prevCreditRecGpay
                                         val vertOpOut = (custMasterOp + prevSalesAll - prevIncAll - prevCustDiscount).coerceAtLeast(0.0)
                                         val vertClosingOut = (vertOpOut + todaySalesTotal - incomeDetailsTotal - todayCustDiscount).coerceAtLeast(0.0)
 
-                                        // 11. PROFIT & LOSS
-                                        val netProfitLoss = todaySalesTotal - todayPurchaseTot - totalExpenses - todayCustDiscount
+                                        // 11. PROFIT & LOSS (Using average purchase rate on sold kgs)
+                                        val avgPurRate = if (todayCocoPurKgs > 0.0) {
+                                            todayPurchaseTot / todayCocoPurKgs
+                                        } else {
+                                            val bRate = stockSnap.documents.firstOrNull {
+                                                safeString(it, "itemName", "name").equals("COCONUT", true)
+                                            }?.let { safeDouble(it, "rate", "purchaseRate") } ?: 0.0
+                                            bRate
+                                        }
+                                        val cogsVal = if (avgPurRate > 0.0) (todayCocoSalesKgs * avgPurRate) else todayPurchaseTot
+                                        val grossMargin = todaySalesTotal - cogsVal
+                                        val netProfitLoss = grossMargin - shopExp
 
-                                        // RENDER ALL 11 SECTIONS
+                                        // ====================================================
+                                        // 12. CUSTOMER OUTSTANDING (ACTIVE TODAY)
+                                        // ====================================================
+                                        val activeCustRows = ArrayList<PartyOsRow>()
+                                        val activeKeys = (custTodaySales.keys + custTodayInc.keys).toSet()
+                                        for (k in activeKeys) {
+                                            val op = ((custOpMap[k] ?: 0.0) + (custPrevSales[k] ?: 0.0) - (custPrevInc[k] ?: 0.0)).coerceAtLeast(0.0)
+                                            val sal = custTodaySales[k] ?: 0.0
+                                            val inc = custTodayInc[k] ?: 0.0
+                                            val cl = (op + sal - inc).coerceAtLeast(0.0)
+                                            activeCustRows.add(PartyOsRow(custDispMap[k] ?: k, op, sal, inc, cl))
+                                        }
+
+                                        // ====================================================
+                                        // 13. ONION OPENING & LOT SALES SUMMARY
+                                        // ====================================================
+                                        val opOnionKgs = (prevOnionPurKgs - prevOnionSalesKgs).coerceAtLeast(0.0)
+                                        val opOnionBags = (prevOnionPurBags - prevOnionSalesBags).coerceAtLeast(0)
+
+                                        // RENDER ALL SECTIONS ON SCREEN
                                         containerLayout.removeAllViews()
 
-                                        addTwoColCard(
-                                            "1. PURCHASE DETAILS & 2. SUPPLIER OUTSTANDING",
-                                            listOf(
-                                                "Cash Purchase" to fmt(purCash),
-                                                "Credit Purchase" to fmt(purCredit),
-                                                "Today Total Purchase" to fmt(todayPurchaseTot),
-                                                "2. Supplier Closing Outstanding" to fmt(supplierClosingOut)
-                                            ),
-                                            highlightLastRow = true
-                                        )
-
-                                        addThreeColCreditRecCard(creditRecCash, creditRecGpay)
-
-                                        addTwoColCard(
-                                            "4. TODAY SALES & 5. CASH RECEIVED",
-                                            listOf(
-                                                "Cash Sales" to fmt(cashSales),
-                                                "GPay Sales" to fmt(gpaySales),
-                                                "Credit Sales" to fmt(creditSales),
-                                                "4. Today Total Sales" to fmt(todaySalesTotal),
-                                                "5. Cash Received (Cash Sales + Credit Bill via Cash)" to fmt(cashReceivedTotal)
-                                            ),
-                                            highlightLastRow = true
-                                        )
-
-                                        addTwoColCard(
-                                            "6. EXPENSES & 7. COLLECTION CLOSING BALANCE",
-                                            listOf(
-                                                "Opening Cash Balance" to fmt(openingCashBalance),
-                                                "6A. Other Expenses" to fmt(otherExp),
-                                                "6B. Shop Expenses" to fmt(shopExp),
-                                                "6C. Vehicle Expenses" to fmt(vehicleExp),
-                                                "Total Expenses" to fmt(totalExpenses),
-                                                "7. Today Cash Collection (Cash Sales + Credit Cash + Other Inc)" to fmt(collectionTotal),
-                                                "TODAY CLOSING CASH (Opening + Collection - Cash Out)" to fmt(todayClosingBalance)
-                                            ),
-                                            highlightLastRow = true
-                                        )
-
-                                        val stockRows = arrayListOf<Pair<String, String>>()
-                                        for ((item, pair) in stockMap.toSortedMap()) {
-                                            stockRows.add(item to "${pair.first} Bags  |  ${fmt(pair.second)} Kgs")
+                                        // SECTION 0A: SALES LEDGER TABLE
+                                        val salesGridRows = ArrayList<List<String>>()
+                                        var sTotKgs = 0.0
+                                        for (s in todaySalesList) {
+                                            sTotKgs += s.kgs
+                                            salesGridRows.add(
+                                                listOf(
+                                                    s.billNo,
+                                                    s.name,
+                                                    fmt(s.kgs),
+                                                    fmt(s.rate),
+                                                    fmt(s.amount),
+                                                    fmt(s.cash),
+                                                    fmt(s.gpay),
+                                                    fmt(s.credit)
+                                                )
+                                            )
                                         }
-                                        if (stockRows.isEmpty()) stockRows.add("Stock" to "No active batches")
-                                        addTwoColCard("8. STOCK INQUIRY", stockRows)
-
-                                        addTwoColCard(
-                                            "9. INCOME DETAILS",
+                                        salesGridRows.add(
                                             listOf(
-                                                "Cash Sales" to fmt(cashSales),
-                                                "GPay Sales" to fmt(gpaySales),
-                                                "Credit Bill Received via Cash" to fmt(creditRecCash),
-                                                "Credit Bill Received via GPay" to fmt(creditRecGpay),
-                                                "Total Income Details" to fmt(incomeDetailsTotal)
+                                                "TOTAL",
+                                                "${todaySalesList.size} Bills",
+                                                fmt(sTotKgs),
+                                                "-",
+                                                fmt(todaySalesTotal),
+                                                fmt(cashSales),
+                                                fmt(gpaySales),
+                                                fmt(creditSales)
+                                            )
+                                        )
+                                        addMultiColCard(
+                                            "SALES LEDGER (BILL NO ORDER)",
+                                            listOf("Bill", "Name", "KG", "Rate", "Amount", "Cash", "GPay", "Credit"),
+                                            setOf(2, 3, 4, 5, 6, 7),
+                                            salesGridRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // SECTION 0B: RATE-WISE SALES SUMMARY
+                                        val rateGridRows = ArrayList<List<String>>()
+                                        var rTotKgs = 0.0
+                                        var rTotCalc = 0.0
+                                        var rTotNoted = 0.0
+                                        for ((rt, arr) in rateSummaryMap) {
+                                            rTotKgs += arr[0]
+                                            rTotCalc += arr[1]
+                                            rTotNoted += arr[2]
+                                            rateGridRows.add(
+                                                listOf(fmt(arr[0]), fmtDec(rt), fmt(arr[1]), fmt(arr[2]))
+                                            )
+                                        }
+                                        rateGridRows.add(
+                                            listOf(fmt(rTotKgs), "TOTAL", fmt(rTotCalc), fmt(rTotNoted))
+                                        )
+                                        addMultiColCard(
+                                            "SALES RATE-WISE SUMMARY (KG × RATE = NOTED)",
+                                            listOf("KG", "Rate", "KG × Rate", "Noted Amt"),
+                                            setOf(0, 1, 2, 3),
+                                            rateGridRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // SECTION 1: PURCHASE DETAILS
+                                        val purGridRows = ArrayList<List<String>>()
+                                        for (p in todayPurchases) {
+                                            purGridRows.add(
+                                                listOf(
+                                                    p.supplier,
+                                                    p.nos.toString(),
+                                                    fmt(p.grossKgs),
+                                                    fmt(p.kudumiKgs),
+                                                    fmt(p.netKgs),
+                                                    fmtDec(p.rate),
+                                                    fmt(p.amount)
+                                                )
+                                            )
+                                        }
+                                        if (purGridRows.isEmpty()) {
+                                            purGridRows.add(listOf("No Purchases Today", "-", "-", "-", "-", "-", "-"))
+                                        }
+                                        addMultiColCard(
+                                            "1. PURCHASE DETAILS",
+                                            listOf("Supplier", "Nos", "Gross", "Kudumi", "Net KG", "Rate", "Amount"),
+                                            setOf(1, 2, 3, 4, 5, 6),
+                                            purGridRows,
+                                            highlightLastRow = false
+                                        )
+
+                                        // SECTION 2: PARTY OUTSTANDING (SUPPLIER)
+                                        val supOsGridRows = ArrayList<List<String>>()
+                                        var totSupOp = 0.0
+                                        var totSupPur = 0.0
+                                        var totSupPay = 0.0
+                                        var totSupCl = 0.0
+                                        for (r in partyOsRows) {
+                                            totSupOp += r.opBal
+                                            totSupPur += r.txnAmt
+                                            totSupPay += r.paidAmt
+                                            totSupCl += r.clBal
+                                            supOsGridRows.add(
+                                                listOf(r.name, fmt(r.opBal), fmt(r.txnAmt), fmt(r.paidAmt), fmt(r.clBal))
+                                            )
+                                        }
+                                        supOsGridRows.add(
+                                            listOf("TOTAL", fmt(totSupOp), fmt(totSupPur), fmt(totSupPay), fmt(totSupCl))
+                                        )
+                                        addMultiColCard(
+                                            "2. PARTY OUTSTANDING (SUPPLIER)",
+                                            listOf("Name", "Op.Bal", "Purchase", "Payment", "O/S"),
+                                            setOf(1, 2, 3, 4),
+                                            supOsGridRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // SECTION 3: CREDIT BILL RECEIVED
+                                        val recGridRows = ArrayList<List<String>>()
+                                        for (rc in receiptRowsToday) {
+                                            recGridRows.add(listOf(rc.name, fmt(rc.cash), fmt(rc.bankGpay)))
+                                        }
+                                        recGridRows.add(listOf("TOTAL RECEIVED", fmt(creditRecCash), fmt(creditRecGpay)))
+                                        addMultiColCard(
+                                            "3. CREDIT BILL RECEIVED (CASH & BANK / GPAY)",
+                                            listOf("Name", "Cash", "Bank / GPay"),
+                                            setOf(1, 2),
+                                            recGridRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // SECTION 4 & 5: TOTAL SALES & CASH RECEIVED
+                                        addMultiColCard(
+                                            "4. TOTAL SALES & 5. CASH RECEIVED",
+                                            listOf("Particulars", "Amount"),
+                                            setOf(1),
+                                            listOf(
+                                                listOf("Cash Sales", fmt(cashSales)),
+                                                listOf("GPay Sales", fmt(gpaySales)),
+                                                listOf("Credit Sales", fmt(creditSales)),
+                                                listOf("4. TOTAL SALES", fmt(todaySalesTotal)),
+                                                listOf("5. CASH RECEIVED (Cash Sales + Cash Credit)", fmt(cashSales + creditRecCash))
                                             ),
                                             highlightLastRow = true
                                         )
 
-                                        addTwoColCard(
-                                            "10. CUSTOMER OUTSTANDING (VERTICAL)",
+                                        // SECTION 6 & 7: EXPENSES & COLLECTION CLOSING
+                                        val expCollRows = ArrayList<List<String>>()
+                                        expCollRows.add(listOf("Opening Cash Balance (Op.Bal)", fmt(openingCashBalance)))
+                                        expCollRows.add(listOf("(+) Cash Sales", fmt(cashSales)))
+                                        expCollRows.add(listOf("(+) Cash Credit Received", fmt(creditRecCash)))
+                                        for (inc in otherIncomeItems) {
+                                            expCollRows.add(listOf("(+) ${inc.first}", fmt(inc.second)))
+                                        }
+                                        expCollRows.add(listOf("7. TOTAL COLLECTION", fmt(collectionTotal)))
+                                        for (e in otherExpItems) expCollRows.add(listOf("(-) Other Exp: ${e.first}", fmt(e.second)))
+                                        for (e in vehicleExpItems) expCollRows.add(listOf("(-) Vehicle Exp: ${e.first}", fmt(e.second)))
+                                        for (e in shopExpItems) expCollRows.add(listOf("(-) Shop Exp: ${e.first}", fmt(e.second)))
+                                        expCollRows.add(listOf("6. TOTAL EXPENSES", fmt(totalExpenses)))
+                                        expCollRows.add(listOf("CLOSING CASH BALANCE (Cl.Bal)", fmt(todayClosingBalance)))
+
+                                        addMultiColCard(
+                                            "6. EXPENSES & 7. COLLECTION / CLOSING CASH",
+                                            listOf("Particulars", "Amount"),
+                                            setOf(1),
+                                            expCollRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // SECTION 8, 9, 10, 11: STOCK, INCOME, OUTSTANDING, PROFIT & LOSS
+                                        addMultiColCard(
+                                            "8. STOCK  |  9. INCOME  |  10. OUTSTANDING  |  11. PROFIT & LOSS",
+                                            listOf("Section / Particulars", "Value"),
+                                            setOf(1),
                                             listOf(
-                                                "Opening Outstanding" to fmt(vertOpOut),
-                                                "(+) Today Sales" to fmt(todaySalesTotal),
-                                                "(-) Today Income" to fmt(incomeDetailsTotal),
-                                                "(-) Today Discount" to fmt(todayCustDiscount),
-                                                "Closing Outstanding" to fmt(vertClosingOut)
+                                                listOf("8. Op.Stock + Purchase - Sales = Closing Stock (Kgs)", "${fmt(opCocoStock)} + ${fmt(todayCocoPurKgs)} - ${fmt(todayCocoSalesKgs)} = ${fmt(clCocoStock)}"),
+                                                listOf("9. Income Details (Cash + GPay Sales + Credit Rec)", fmt(incomeDetailsTotal)),
+                                                listOf("10. Op O/S + Sales - Income = Closing O/S", "${fmt(vertOpOut)} + ${fmt(todaySalesTotal)} - ${fmt(incomeDetailsTotal)} = ${fmt(vertClosingOut)}"),
+                                                listOf("11. Gross Profit - Shop Exp (${fmt(shopExp)}) = Net Profit", fmt(netProfitLoss))
                                             ),
                                             highlightLastRow = true
                                         )
 
-                                        addTwoColCard(
-                                            "11. PROFIT AND LOSS",
-                                            listOf(
-                                                "Today Sales" to fmt(todaySalesTotal),
-                                                "(-) Today Purchase" to fmt(todayPurchaseTot),
-                                                "(-) Total Expenses & Discount" to fmt(totalExpenses + todayCustDiscount),
-                                                "Net Profit / (Loss)" to fmt(netProfitLoss)
-                                            ),
+                                        // SECTION 12: CUSTOMER OUTSTANDING (ACTIVE TODAY)
+                                        val custGridRows = ArrayList<List<String>>()
+                                        var cTotOp = 0.0
+                                        var cTotSal = 0.0
+                                        var cTotInc = 0.0
+                                        var cTotCl = 0.0
+                                        for (c in activeCustRows) {
+                                            cTotOp += c.opBal
+                                            cTotSal += c.txnAmt
+                                            cTotInc += c.paidAmt
+                                            cTotCl += c.clBal
+                                            custGridRows.add(
+                                                listOf(c.name, fmt(c.opBal), fmt(c.txnAmt), fmt(c.paidAmt), fmt(c.clBal))
+                                            )
+                                        }
+                                        custGridRows.add(
+                                            listOf("ACTIVE TOTAL", fmt(cTotOp), fmt(cTotSal), fmt(cTotInc), fmt(cTotCl))
+                                        )
+                                        addMultiColCard(
+                                            "12. CUSTOMER OUTSTANDING (TODAY ACTIVE)",
+                                            listOf("Name", "Op.Bal", "Sales", "Income", "O/S"),
+                                            setOf(1, 2, 3, 4),
+                                            custGridRows,
                                             highlightLastRow = true
                                         )
 
-                                        buildA4ClosingHtml(
-                                            purCash, purCredit, todayPurchaseTot, supplierClosingOut,
-                                            creditRecCash, creditRecGpay,
-                                            cashSales, gpaySales, creditSales, todaySalesTotal, cashReceivedTotal,
-                                            openingCashBalance, otherExp, shopExp, vehicleExp, totalExpenses,
-                                            otherCashIncome, collectionTotal, todayClosingBalance,
-                                            stockRows, incomeDetailsTotal,
-                                            vertOpOut, incomeDetailsTotal, todayCustDiscount, vertClosingOut,
-                                            netProfitLoss
+                                        // SECTION 13: ONION OPENING & SALES
+                                        val onionRows = ArrayList<List<String>>()
+                                        var onTotKgs = 0.0
+                                        var onTotBags = 0
+                                        var onTotAmt = 0.0
+                                        for (o in onionTodayRows) {
+                                            onTotKgs += o.kgs
+                                            onTotBags += o.bags
+                                            onTotAmt += o.amount
+                                            onionRows.add(
+                                                listOf(o.billNo, fmt(o.kgs), fmtDec(o.rate), o.bags.toString(), fmt(o.amount), o.name)
+                                            )
+                                        }
+                                        onionRows.add(
+                                            listOf("TOTAL (Op:${fmt(opOnionKgs)}kg/${opOnionBags}b)", fmt(onTotKgs), "-", onTotBags.toString(), fmt(onTotAmt), "-")
+                                        )
+                                        addMultiColCard(
+                                            "13. ONION OPENING & SALES DETAILS",
+                                            listOf("Lot/Bill", "Kgs", "Rate", "Bags", "Amount", "Name"),
+                                            setOf(1, 2, 3, 4),
+                                            onionRows,
+                                            highlightLastRow = true
+                                        )
+
+                                        // BUILD COMPACT 1-PAGE A4 HTML
+                                        buildSinglePageA4Html(
+                                            salesGridRows, rateGridRows, purGridRows, supOsGridRows,
+                                            recGridRows, cashSales, gpaySales, creditSales, todaySalesTotal,
+                                            creditRecCash, openingCashBalance, otherIncomeItems, collectionTotal,
+                                            otherExpItems, vehicleExpItems, shopExpItems, totalExpenses, todayClosingBalance,
+                                            opCocoStock, todayCocoPurKgs, todayCocoSalesKgs, clCocoStock,
+                                            incomeDetailsTotal, vertOpOut, vertClosingOut, shopExp, netProfitLoss,
+                                            custGridRows, onionRows
                                         )
                                     }
                                 }
@@ -657,114 +1043,152 @@ class DailyClosingActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildA4ClosingHtml(
-        purCash: Double, purCredit: Double, purTot: Double, supOut: Double,
-        recCash: Double, recGpay: Double,
-        salCash: Double, salGpay: Double, salCredit: Double, salTot: Double, cashRecTot: Double,
-        openingCash: Double, expOther: Double, expShop: Double, expVeh: Double, expTot: Double,
-        otherInc: Double, collTot: Double, closingCash: Double,
-        stockRows: List<Pair<String, String>>, incTot: Double,
-        opOut: Double, todayIncOut: Double, todayDiscOut: Double, clOut: Double,
-        netPl: Double
-    ) {
-        val stockHtml = StringBuilder()
-        for (s in stockRows) {
-            stockHtml.append("<tr><td>${s.first}</td><td class='r'>${s.second}</td></tr>")
+    private fun buildTableRowsHtml(rows: List<List<String>>, rightCols: Set<Int>, highlightLast: Boolean): String {
+        val sb = StringBuilder()
+        rows.forEachIndexed { idx, r ->
+            val cls = if (highlightLast && idx == rows.size - 1) " class='hi'" else ""
+            sb.append("<tr$cls>")
+            r.forEachIndexed { cIdx, v ->
+                val align = if (cIdx in rightCols) " class='r'" else ""
+                sb.append("<td$align>$v</td>")
+            }
+            sb.append("</tr>")
         }
+        return sb.toString()
+    }
+
+    private fun buildSinglePageA4Html(
+        salesRows: List<List<String>>,
+        rateRows: List<List<String>>,
+        purRows: List<List<String>>,
+        supOsRows: List<List<String>>,
+        recRows: List<List<String>>,
+        cashSales: Double,
+        gpaySales: Double,
+        creditSales: Double,
+        todaySalesTotal: Double,
+        creditRecCash: Double,
+        openingCash: Double,
+        otherIncItems: List<Pair<String, Double>>,
+        collectionTotal: Double,
+        otherExpItems: List<Pair<String, Double>>,
+        vehExpItems: List<Pair<String, Double>>,
+        shopExpItems: List<Pair<String, Double>>,
+        totalExpenses: Double,
+        closingCash: Double,
+        opStk: Double,
+        purStk: Double,
+        salStk: Double,
+        clStk: Double,
+        incTot: Double,
+        opOs: Double,
+        clOs: Double,
+        shopExp: Double,
+        netPl: Double,
+        custOsRows: List<List<String>>,
+        onionRows: List<List<String>>
+    ) {
+        val collExpSb = StringBuilder()
+        collExpSb.append("<tr><td>Op.Bal</td><td class='r'>${fmt(openingCash)}</td></tr>")
+        collExpSb.append("<tr><td>Cash Sales</td><td class='r'>${fmt(cashSales)}</td></tr>")
+        collExpSb.append("<tr><td>Cash Credit</td><td class='r'>${fmt(creditRecCash)}</td></tr>")
+        for (i in otherIncItems) {
+            collExpSb.append("<tr><td>${i.first}</td><td class='r'>${fmt(i.second)}</td></tr>")
+        }
+        collExpSb.append("<tr class='hi'><td>7. Total Collection</td><td class='r'>${fmt(collectionTotal)}</td></tr>")
+        for (e in otherExpItems) collExpSb.append("<tr><td>Other: ${e.first}</td><td class='r'>${fmt(e.second)}</td></tr>")
+        for (e in vehExpItems) collExpSb.append("<tr><td>Veh: ${e.first}</td><td class='r'>${fmt(e.second)}</td></tr>")
+        for (e in shopExpItems) collExpSb.append("<tr><td>Shop: ${e.first}</td><td class='r'>${fmt(e.second)}</td></tr>")
+        collExpSb.append("<tr class='hi'><td>6. Total Expenses</td><td class='r'>${fmt(totalExpenses)}</td></tr>")
+        collExpSb.append("<tr class='hi'><td>CLOSING CASH (Cl.Bal)</td><td class='r'>${fmt(closingCash)}</td></tr>")
 
         lastA4Html = """
             <html>
             <head>
             <style>
                 * { box-sizing: border-box; }
-                @page { size: A4 portrait; margin: 4mm; }
-                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 11px; }
-                .center { text-align: center; }
-                h1 { font-size: 18px; margin: 0; }
-                h2 { font-size: 11.5px; margin: 1px 0 3px 0; }
-                h3 { font-size: 13.5px; margin: 2px 0 5px 0; text-decoration: underline; }
-                .cols { display: flex; justify-content: space-between; gap: 8px; }
-                .col { width: 49.5%; }
-                table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
-                th, td { border: 1px solid #000; padding: 3.5px 5px; }
-                th { background: #E0E0E0; text-align: left; font-size: 11px; }
-                td.r { text-align: right; font-weight: bold; }
-                tr.hi td { background: #FFF9C4; font-weight: bold; }
+                @page { size: A4 portrait; margin: 3mm; }
+                body { font-family: Arial, sans-serif; color: #000; margin: 0; padding: 0; font-size: 8.2px; line-height: 1.15; }
+                .hdr { text-align: center; margin-bottom: 3px; }
+                .hdr h1 { font-size: 13px; margin: 0; }
+                .hdr p { font-size: 9px; margin: 1px 0; font-weight: bold; }
+                .grid2 { display: flex; justify-content: space-between; gap: 5px; }
+                .col { width: 49.7%; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 3.5px; }
+                th, td { border: 0.7px solid #000; padding: 1.8px 3px; }
+                th { background: #E2E8F0; text-align: left; font-size: 8px; }
+                td.r, th.r { text-align: right; }
+                tr.hi td { background: #FEF08A; font-weight: bold; }
             </style>
             </head>
             <body>
-                <div class="center">
-                    <h1>THIRUVENI COCONUTS</h1>
-                    <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
-                    <h3>DAILY ACCOUNT CLOSING REPORT  |  DATE: $selectedDateStr</h3>
+                <div class="hdr">
+                    <h1>THIRUVENI COCONUTS — DAILY DAYBOOK REPORT</h1>
+                    <p>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU  |  DATE: $selectedDateStr</p>
                 </div>
-                <div class="cols">
+                <div class="grid2">
                     <div class="col">
                         <table>
-                            <tr><th colspan="2">1. PURCHASE DETAILS &amp; 2. SUPPLIER OUTSTANDING</th></tr>
-                            <tr><td>Cash Purchase</td><td class="r">${fmt(purCash)}</td></tr>
-                            <tr><td>Credit Purchase</td><td class="r">${fmt(purCredit)}</td></tr>
-                            <tr><td>Today Total Purchase</td><td class="r">${fmt(purTot)}</td></tr>
-                            <tr class="hi"><td>2. Supplier Closing Outstanding</td><td class="r">${fmt(supOut)}</td></tr>
+                            <tr><th colspan="8">SALES LEDGER (BILL NO ORDER)</th></tr>
+                            <tr><th>Bill</th><th>Name</th><th class="r">KG</th><th class="r">Rate</th><th class="r">Amt</th><th class="r">Cash</th><th class="r">GPay</th><th class="r">Credit</th></tr>
+                            ${buildTableRowsHtml(salesRows, setOf(2, 3, 4, 5, 6, 7), true)}
                         </table>
 
                         <table>
-                            <tr><th colspan="3">3. CREDIT BILL RECEIVED</th></tr>
-                            <tr><th>Particulars</th><th style="text-align:right;">CASH</th><th style="text-align:right;">GPAY</th></tr>
-                            <tr class="hi"><td>Credit Bill Received</td><td class="r">${fmt(recCash)}</td><td class="r">${fmt(recGpay)}</td></tr>
+                            <tr><th colspan="4">SALES RATE-WISE SUMMARY</th></tr>
+                            <tr><th class="r">KG</th><th class="r">Rate</th><th class="r">KG × Rate</th><th class="r">Noted Amt</th></tr>
+                            ${buildTableRowsHtml(rateRows, setOf(0, 1, 2, 3), true)}
                         </table>
 
                         <table>
-                            <tr><th colspan="2">4. TODAY SALES &amp; 5. CASH RECEIVED</th></tr>
-                            <tr><td>Cash Sales</td><td class="r">${fmt(salCash)}</td></tr>
-                            <tr><td>GPay Sales</td><td class="r">${fmt(salGpay)}</td></tr>
-                            <tr><td>Credit Sales</td><td class="r">${fmt(salCredit)}</td></tr>
-                            <tr class="hi"><td>4. Today Total Sales</td><td class="r">${fmt(salTot)}</td></tr>
-                            <tr class="hi"><td>5. Cash Received (Cash Sales + Credit Cash)</td><td class="r">${fmt(cashRecTot)}</td></tr>
+                            <tr><th colspan="7">1. PURCHASE DETAILS</th></tr>
+                            <tr><th>Supplier</th><th class="r">Nos</th><th class="r">Gross</th><th class="r">Kud</th><th class="r">NetKG</th><th class="r">Rate</th><th class="r">Amt</th></tr>
+                            ${buildTableRowsHtml(purRows, setOf(1, 2, 3, 4, 5, 6), false)}
                         </table>
 
                         <table>
-                            <tr><th colspan="2">6. EXPENSES &amp; 7. COLLECTION CLOSING</th></tr>
-                            <tr><td>Opening Cash Balance</td><td class="r">${fmt(openingCash)}</td></tr>
-                            <tr><td>6A. Other Expenses</td><td class="r">${fmt(expOther)}</td></tr>
-                            <tr><td>6B. Shop Expenses</td><td class="r">${fmt(expShop)}</td></tr>
-                            <tr><td>6C. Vehicle Expenses</td><td class="r">${fmt(expVeh)}</td></tr>
-                            <tr class="hi"><td>Total Expenses</td><td class="r">${fmt(expTot)}</td></tr>
-                            <tr><td>7. Collection (Cash Sales + Credit Cash + Other Inc ${fmt(otherInc)})</td><td class="r">${fmt(collTot)}</td></tr>
-                            <tr class="hi"><td>TODAY CLOSING CASH</td><td class="r">${fmt(closingCash)}</td></tr>
+                            <tr><th colspan="5">2. PARTY OUTSTANDING (SUPPLIER)</th></tr>
+                            <tr><th>Name</th><th class="r">Op.Bal</th><th class="r">Pur</th><th class="r">Pay</th><th class="r">O/S</th></tr>
+                            ${buildTableRowsHtml(supOsRows, setOf(1, 2, 3, 4), true)}
                         </table>
                     </div>
 
                     <div class="col">
                         <table>
-                            <tr><th colspan="2">8. STOCK INQUIRY</th></tr>
-                            $stockHtml
+                            <tr><th colspan="3">3. CREDIT BILL RECEIVED</th></tr>
+                            <tr><th>Name</th><th class="r">Cash</th><th class="r">Bank / GPay</th></tr>
+                            ${buildTableRowsHtml(recRows, setOf(1, 2), true)}
                         </table>
 
                         <table>
-                            <tr><th colspan="2">9. INCOME DETAILS</th></tr>
-                            <tr><td>Cash Sales</td><td class="r">${fmt(salCash)}</td></tr>
-                            <tr><td>GPay Sales</td><td class="r">${fmt(salGpay)}</td></tr>
-                            <tr><td>Credit Bill Received via Cash</td><td class="r">${fmt(recCash)}</td></tr>
-                            <tr><td>Credit Bill Received via GPay</td><td class="r">${fmt(recGpay)}</td></tr>
-                            <tr class="hi"><td>Total Income Details</td><td class="r">${fmt(incTot)}</td></tr>
+                            <tr><th colspan="2">4. TOTAL SALES &amp; 5. CASH RECEIVED</th></tr>
+                            <tr><td>Cash: ${fmt(cashSales)} | GPay: ${fmt(gpaySales)} | Credit: ${fmt(creditSales)}</td><td class="r">${fmt(todaySalesTotal)}</td></tr>
+                            <tr class="hi"><td>5. Cash Received (Cash Sales + Cash Credit)</td><td class="r">${fmt(cashSales + creditRecCash)}</td></tr>
                         </table>
 
                         <table>
-                            <tr><th colspan="2">10. CUSTOMER OUTSTANDING (VERTICAL)</th></tr>
-                            <tr><td>Opening Outstanding</td><td class="r">${fmt(opOut)}</td></tr>
-                            <tr><td>(+) Today Sales</td><td class="r">${fmt(salTot)}</td></tr>
-                            <tr><td>(-) Today Income</td><td class="r">${fmt(todayIncOut)}</td></tr>
-                            <tr><td>(-) Today Discount</td><td class="r">${fmt(todayDiscOut)}</td></tr>
-                            <tr class="hi"><td>Closing Outstanding</td><td class="r">${fmt(clOut)}</td></tr>
+                            <tr><th colspan="2">6. EXPENSES &amp; 7. COLLECTION / CLOSING CASH</th></tr>
+                            $collExpSb
                         </table>
 
                         <table>
-                            <tr><th colspan="2">11. PROFIT AND LOSS</th></tr>
-                            <tr><td>Today Sales</td><td class="r">${fmt(salTot)}</td></tr>
-                            <tr><td>(-) Today Purchase</td><td class="r">${fmt(purTot)}</td></tr>
-                            <tr><td>(-) Expenses &amp; Discount</td><td class="r">${fmt(expTot + todayDiscOut)}</td></tr>
-                            <tr class="hi"><td>Net Profit / (Loss)</td><td class="r">${fmt(netPl)}</td></tr>
+                            <tr><th colspan="2">8. STOCK | 9. INCOME | 10. O/S | 11. P&amp;L</th></tr>
+                            <tr><td>8. Stock: Op ${fmt(opStk)} + Pur ${fmt(purStk)} - Sal ${fmt(salStk)}</td><td class="r">${fmt(clStk)}</td></tr>
+                            <tr><td>9. Total Income Details</td><td class="r">${fmt(incTot)}</td></tr>
+                            <tr><td>10. O/S: Op ${fmt(opOs)} + Sal ${fmt(todaySalesTotal)} - Inc ${fmt(incTot)}</td><td class="r">${fmt(clOs)}</td></tr>
+                            <tr class="hi"><td>11. Profit &amp; Loss (After Shop Exp ${fmt(shopExp)})</td><td class="r">${fmt(netPl)}</td></tr>
+                        </table>
+
+                        <table>
+                            <tr><th colspan="5">12. CUSTOMER OUTSTANDING (ACTIVE)</th></tr>
+                            <tr><th>Name</th><th class="r">Op.Bal</th><th class="r">Sales</th><th class="r">Inc</th><th class="r">O/S</th></tr>
+                            ${buildTableRowsHtml(custOsRows, setOf(1, 2, 3, 4), true)}
+                        </table>
+
+                        <table>
+                            <tr><th colspan="6">13. ONION OPENING &amp; SALES</th></tr>
+                            <tr><th>Lot</th><th class="r">Kgs</th><th class="r">Rate</th><th class="r">Bags</th><th class="r">Amt</th><th>Name</th></tr>
+                            ${buildTableRowsHtml(onionRows, setOf(1, 2, 3, 4), true)}
                         </table>
                     </div>
                 </div>
@@ -779,14 +1203,14 @@ class DailyClosingActivity : AppCompatActivity() {
         printWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
-                val printAdapter = printWebView.createPrintDocumentAdapter("Daily_Closing_Report_$selectedDateStr")
+                val printAdapter = printWebView.createPrintDocumentAdapter("Daybook_Report_$selectedDateStr")
                 val builder = PrintAttributes.Builder()
                 builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4)
                 builder.setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                printManager.print("Daily Closing Report A4", printAdapter, builder.build())
+                printManager.print("Daybook Report A4", printAdapter, builder.build())
             }
         }
         printWebView.loadDataWithBaseURL(null, lastA4Html, "text/HTML", "UTF-8", null)
-        Toast.makeText(this, "Preparing Daily Closing Report A4...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Preparing 1-Page Daybook A4 PDF...", Toast.LENGTH_SHORT).show()
     }
 }
