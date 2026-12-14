@@ -326,7 +326,7 @@ class DashboardActivity : AppCompatActivity() {
         val purchaseReports = listOf(
             MenuItem("DATEWISE REPORT", "📅", ReportsHubActivity::class.java, "PURCHASE_DATEWISE"),
             MenuItem("SUPPLIERWISE REPORT", "👥", ReportsHubActivity::class.java, "PURCHASE_SUPPLIERWISE"),
-            MenuItem("SUPPLIER STATEMENT", "📄", ReportsHubActivity::class.java, "SUPPLIER_STATEMENT"),
+            MenuItem("SUPPLIER STATEMENT", "📄", SupplierStatementActivity::class.java),
             MenuItem("SUPPLIER OUTSTANDING", "🏆", SupplierOutstandingActivity::class.java)
         )
         addSubReportGroup(reportSectionBody, "PURCHASE REPORT", "🛒", ocean, oceanSoft, purchaseReports)
@@ -334,7 +334,7 @@ class DashboardActivity : AppCompatActivity() {
         val salesReports = listOf(
             MenuItem("DAYSALES REPORT", "📅", DailySalesEditActivity::class.java),
             MenuItem("SUPPLIER WISE SALES REPORT", "📑", ReportsHubActivity::class.java, "SUPPLIER_WISE_SALES"),
-            MenuItem("CUSTOMER STATEMENT", "👤", ReportsHubActivity::class.java, "CUSTOMER_STATEMENT"),
+            MenuItem("CUSTOMER STATEMENT", "👤", CustomerLedgerStatementActivity::class.java),
             MenuItem("CUSTOMER OUTSTANDING", "👥", CustomerOutstandingActivity::class.java)
         )
         addSubReportGroup(reportSectionBody, "SALES REPORT", "💰", teal, tealSoft, salesReports)
