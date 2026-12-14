@@ -615,8 +615,8 @@ class DashboardActivity : AppCompatActivity() {
                 intent.putExtra("SELECTED_DATE", selectedDateStr)
             }
             startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Unable to open: ${item.title}", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Error (${item.title}): ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
