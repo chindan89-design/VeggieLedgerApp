@@ -2,6 +2,7 @@ package com.shop.veggieledger
 
 import android.app.DatePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -154,12 +155,21 @@ class ReportsHubActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportActionBar?.hide()
+        handleReportIntent(intent)
+    }
 
-        val rawType = (intent.getStringExtra("REPORT_TYPE") ?: "").trim().uppercase(Locale.getDefault())
-        val rawTitle = (intent.getStringExtra("REPORT_TITLE") ?: "").trim().uppercase(Locale.getDefault())
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleReportIntent(intent)
+    }
+
+    private fun handleReportIntent(currentIntent: Intent?) {
+        val rawType = (currentIntent?.getStringExtra("REPORT_TYPE") ?: "").trim().uppercase(Locale.getDefault())
+        val rawTitle = (currentIntent?.getStringExtra("REPORT_TITLE") ?: "").trim().uppercase(Locale.getDefault())
 
         activeReportType = when {
-            rawType.contains("DAY_SALES") || rawType.contains("DAYSALES") ||
+            rawType == "DAY_SALES" || rawType.contains("DAYSALES") ||
                 rawTitle.contains("DAYSALES") || rawTitle.contains("DAY SALES") ||
                 rawTitle.contains("DAILY SALES") -> "DAY_SALES"
 
@@ -175,13 +185,14 @@ class ReportsHubActivity : AppCompatActivity() {
         }
 
         val displayHeading = when (activeReportType) {
-            "DAY_SALES" -> "DAILY SALES REPORT"
+            "DAY_SALES" -> "DAILY SALES REPORT (BILL-WISE)"
             "SUPPLIER_SUMMARY" -> "SUPPLIER LEDGER SUMMARY"
             "PURCHASE_DATEWISE" -> "PURCHASE REPORT (DATE-WISE)"
             "CUSTOMER_OUTSTANDING" -> "CUSTOMER OUTSTANDING REPORT"
             else -> "CUSTOMER LEDGER STATEMENT"
         }
 
+        lastGeneratedPdfHtml = ""
         buildUi(displayHeading)
         initDefaultDates()
         loadPartyDropdownOnly()
@@ -338,7 +349,6 @@ class ReportsHubActivity : AppCompatActivity() {
                 rightDateCol.visibility = View.GONE
             }
             "DAY_SALES" -> {
-                // Default to Today for Daily Sales Report (user can expand From/To range)
                 fromDateMs = normalizeStartOfDay(calTo.timeInMillis)
                 etFromDate.setText(dateSdf.format(calTo.time))
             }
@@ -377,7 +387,10 @@ class ReportsHubActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(navyDark, headerBlue)
+                intArrayOf(
+                    navyDark,
+                    if (activeReportType == "DAY_SALES") Color.parseColor("#0F766E") else headerBlue
+                )
             ).apply {
                 cornerRadius = dp(14).toFloat()
             }
@@ -534,7 +547,6 @@ class ReportsHubActivity : AppCompatActivity() {
         }
         filterCard.addView(spParty)
 
-        // ITEM FILTER DROPDOWN FOR PURCHASE_DATEWISE & DAY_SALES
         llItemFilterSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (hasItemDropdown()) View.VISIBLE else View.GONE
