@@ -41,6 +41,7 @@ class DailySalesEditActivity : AppCompatActivity() {
         val docId: String,
         val entryIndex: Long,
         val billNo: String,
+        val billNumInt: Int,
         val date: String,
         val partyName: String,
         val qty: Double,
@@ -57,7 +58,7 @@ class DailySalesEditActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = "Daily Sales Report (Entry Index)"
+        supportActionBar?.title = "Daily Sales Report (Bill No Wise)"
 
         setContentView(buildScreenUi())
         setupDatePicker()
@@ -97,7 +98,7 @@ class DailySalesEditActivity : AppCompatActivity() {
         }
 
         val tvTitle = TextView(this).apply {
-            text = "DAILY SALES REPORT (BY ENTRY INDEX)"
+            text = "DAILY SALES REPORT (BILL NO WISE)"
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#1B5E20"))
@@ -244,7 +245,7 @@ class DailySalesEditActivity : AppCompatActivity() {
     private fun renderTableHeader() {
         tableSales.removeAllViews()
         val headers = listOf(
-            "Idx",
+            "S.No",
             "Bill No",
             "Party Name",
             "Qty",
@@ -260,7 +261,7 @@ class DailySalesEditActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#64748B"))
         }
         for (h in headers) {
-            val isRight = h in listOf("Idx", "Qty", "Rate", "Amount", "GPay", "Cash", "Credit")
+            val isRight = h in listOf("S.No", "Qty", "Rate", "Amount", "GPay", "Cash", "Credit")
             hRow.addView(
                 makeCell(
                     text = h,
@@ -306,6 +307,11 @@ class DailySalesEditActivity : AppCompatActivity() {
         return (c.get(Calendar.YEAR) * 10000) + ((c.get(Calendar.MONTH) + 1) * 100) + c.get(Calendar.DAY_OF_MONTH)
     }
 
+    private fun extractBillNumInt(billNo: String): Int {
+        val digits = billNo.filter { it.isDigit() }
+        return digits.toIntOrNull() ?: Int.MAX_VALUE
+    }
+
     private fun searchSalesByDate() {
         val targetYmd = dateToYmd(selectedDateStr)
         btnSearch.isEnabled = false
@@ -323,8 +329,11 @@ class DailySalesEditActivity : AppCompatActivity() {
                     rows.add(parseSaleDoc(doc, docListPos.toLong()))
                 }
 
+                // Strictly sorted by Bill No (SAL-1, SAL-2, ..., SAL-10, SAL-229)
                 rows.sortWith(
-                    compareBy<SaleEntryRow> { it.entryIndex }
+                    compareBy<SaleEntryRow> { it.billNumInt }
+                        .thenBy { it.billNo }
+                        .thenBy { it.entryIndex }
                         .thenBy { it.docId }
                 )
                 renderSalesRows(rows)
@@ -363,6 +372,7 @@ class DailySalesEditActivity : AppCompatActivity() {
     private fun parseSaleDoc(doc: DocumentSnapshot, fallbackPos: Long): SaleEntryRow {
         val idxVal = extractEntryIndex(doc, fallbackPos)
         val billNo = (doc.getString("billNo") ?: doc.id).trim()
+        val billNumInt = extractBillNumInt(billNo)
         val dateStr = (doc.getString("date") ?: selectedDateStr).trim()
         val rawParty = (doc.getString("customerName") ?: doc.getString("partyName") ?: "Cash").trim()
         val cashPerson = (doc.getString("cashPersonName") ?: "").trim()
@@ -446,6 +456,7 @@ class DailySalesEditActivity : AppCompatActivity() {
             docId = doc.id,
             entryIndex = idxVal,
             billNo = billNo,
+            billNumInt = billNumInt,
             date = dateStr,
             partyName = partyName,
             qty = qty,
@@ -482,13 +493,7 @@ class DailySalesEditActivity : AppCompatActivity() {
                 setBackgroundColor(Color.parseColor("#64748B"))
             }
 
-            val indexLabel = if (r.entryIndex < 9_000_000_000_000L && r.entryIndex < 10_000_000L) {
-                "${r.entryIndex}"
-            } else {
-                "$displayPos"
-            }
-
-            tr.addView(makeCell(indexLabel, bg, "#334155", alignRight = true, bold = true))
+            tr.addView(makeCell("${displayPos + 1}", bg, "#334155", alignRight = true, bold = true))
             tr.addView(makeCell(r.billNo, bg, "#1B5E20", alignRight = false, bold = true))
             tr.addView(makeCell(r.partyName, bg, "#000000", alignRight = false, bold = true))
             tr.addView(makeCell(fmtQty(r.qty), bg, "#000000", alignRight = true, bold = false))
