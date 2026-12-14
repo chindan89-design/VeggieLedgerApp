@@ -31,6 +31,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TreeMap
 import kotlin.math.abs
 
 class CoconutDayBookActivity : AppCompatActivity() {
@@ -52,10 +53,18 @@ class CoconutDayBookActivity : AppCompatActivity() {
     private var lastTotalAvailable: Double = 0.0
     private var lastTotalExpense: Double = 0.0
     private var lastClosingBal: Double = 0.0
+    private val lastRateSummaryList = ArrayList<RateSummaryRow>()
     private val lastCollectionTree = LinkedHashMap<String, ArrayList<TreeEntry>>()
     private val lastExpenseCategoryMap = LinkedHashMap<String, ArrayList<TreeEntry>>()
 
     data class TreeEntry(val label: String, val subInfo: String, val amount: Double)
+
+    data class RateSummaryRow(
+        val rate: Double,
+        val totalKgs: Double,
+        val calcAmount: Double,
+        val notedAmount: Double
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +124,13 @@ class CoconutDayBookActivity : AppCompatActivity() {
 
     private fun fmt(v: Double): String {
         return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%.2f", v)
+    }
+
+    private fun fmtQty(v: Double): String {
+        return if (abs(v) < 0.005) "0" else {
+            if (abs(v - v.toLong()) < 0.005) v.toLong().toString()
+            else String.format(Locale.US, "%.2f", v)
+        }
     }
 
     private fun extractYmd(doc: DocumentSnapshot): Int {
@@ -454,6 +470,9 @@ class CoconutDayBookActivity : AppCompatActivity() {
                         val coconutCustomerNames = HashSet<String>()
                         val coconutBaseAliases = HashSet<String>()
 
+                        // Rate-wise Sales Summary Accumulator (Sorted High Rate -> Low Rate)
+                        val rateAggMap = TreeMap<Double, DoubleArray>(compareByDescending { it })
+
                         for (sDoc in salSnap.documents) {
                             if (isCoconutSaleDoc(sDoc)) {
                                 val bNo = safeString(sDoc, "billNo").lowercase(Locale.getDefault())
@@ -471,6 +490,56 @@ class CoconutDayBookActivity : AppCompatActivity() {
                                     }
                                 }
                             }
+
+                            // Collect today's sales for Section 1: Rate-wise Sales Summary
+                            val dYmd = extractYmd(sDoc)
+                            if (dYmd == targetYmd) {
+                                val rawItems = sDoc.get("items") as? List<*>
+                                if (rawItems != null && rawItems.isNotEmpty()) {
+                                    for (entry in rawItems) {
+                                        val m = entry as? Map<*, *> ?: continue
+                                        val kgs = (m["netKgs"] as? Number)?.toDouble()
+                                            ?: (m["qtyKgs"] as? Number)?.toDouble()
+                                            ?: (m["kgs"] as? Number)?.toDouble()
+                                            ?: (m["qty"] as? Number)?.toDouble() ?: 0.0
+                                        val rt = (m["rate"] as? Number)?.toDouble()
+                                            ?: (m["ratePerKg"] as? Number)?.toDouble() ?: 0.0
+                                        val noted = (m["grandTotal"] as? Number)?.toDouble()
+                                            ?: (m["amount"] as? Number)?.toDouble()
+                                            ?: (kgs * rt)
+                                        if (kgs > 0.0 || noted > 0.0) {
+                                            val arr = rateAggMap.getOrPut(rt) { doubleArrayOf(0.0, 0.0, 0.0) }
+                                            arr[0] += kgs
+                                            arr[1] += (kgs * rt)
+                                            arr[2] += noted
+                                        }
+                                    }
+                                } else {
+                                    val kgs = safeDouble(sDoc, "qtyKgs", "netKgs", "kgs", "qty", "quantity")
+                                    val rt = safeDouble(sDoc, "rate", "ratePerKg", "price")
+                                    val noted = safeDouble(sDoc, "grandTotal", "amount", "totalAmount").let {
+                                        if (it > 0.0) it else (kgs * rt)
+                                    }
+                                    if (kgs > 0.0 || noted > 0.0) {
+                                        val arr = rateAggMap.getOrPut(rt) { doubleArrayOf(0.0, 0.0, 0.0) }
+                                        arr[0] += kgs
+                                        arr[1] += (kgs * rt)
+                                        arr[2] += noted
+                                    }
+                                }
+                            }
+                        }
+
+                        val rateSummaryList = ArrayList<RateSummaryRow>()
+                        for ((rt, vals) in rateAggMap) {
+                            rateSummaryList.add(
+                                RateSummaryRow(
+                                    rate = rt,
+                                    totalKgs = vals[0],
+                                    calcAmount = vals[1],
+                                    notedAmount = vals[2]
+                                )
+                            )
                         }
 
                         var prevCashIn = 0.0
@@ -510,7 +579,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
                             }
                         }
 
-                        // 2. Credit Bill Received (Includes Cash AND GPay/Bank receipts; matches customer aliases)
+                        // 2. Credit Bill Received
                         for (rDoc in recSnap.documents) {
                             if (isAutoSaleReceipt(rDoc)) continue
 
@@ -549,7 +618,6 @@ class CoconutDayBookActivity : AppCompatActivity() {
                                 }
                             }
 
-                            // Fallback: if no non-coconut bills exist for this customer, include in Coconut Day Book
                             if (!matchesCoconut && coconutCustomerNames.isNotEmpty()) {
                                 val hasAnyOtherItemSale = salSnap.documents.any { s ->
                                     !isCoconutSaleDoc(s) && normName(safeString(s, "customerName", "name")) == normCname
@@ -645,6 +713,8 @@ class CoconutDayBookActivity : AppCompatActivity() {
                         lastTotalAvailable = totalAvailableCash
                         lastTotalExpense = todayAllExpenseTotal
                         lastClosingBal = closingCashBalance
+                        lastRateSummaryList.clear()
+                        lastRateSummaryList.addAll(rateSummaryList)
                         lastCollectionTree.clear()
                         lastCollectionTree.putAll(collectionTree)
                         lastExpenseCategoryMap.clear()
@@ -657,6 +727,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
                         )
 
                         renderDayBookCards(
+                            rateSummaryList,
                             openingBalance,
                             todayCashSalesSum,
                             collectionTree,
@@ -681,7 +752,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
     }
 
     private fun generateAndShareDayBookPdf() {
-        if (lastCollectionTree.isEmpty() && lastExpenseCategoryMap.isEmpty() && abs(lastCashSalesTotal) < 0.005) {
+        if (lastRateSummaryList.isEmpty() && lastCollectionTree.isEmpty() && lastExpenseCategoryMap.isEmpty() && abs(lastCashSalesTotal) < 0.005) {
             Toast.makeText(this, "Please wait for Day Book data to load", Toast.LENGTH_SHORT).show()
             return
         }
@@ -777,20 +848,75 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawText("COCONUT DAY BOOK  |  DATE: $selectedDateStr", cx, y, pDocTitle)
             y += 14f
 
+            // SECTION 1: SALES SUMMARY (RATE-WISE)
+            pFill.color = Color.parseColor("#0D47A1")
+            canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pFill)
+            canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pBorder)
+            canvas.drawText("1. SALES SUMMARY (RATE-WISE)", margin + 8f, y + 15f, pSecHdr)
+            y += 22f
+
+            val c1 = margin + 95f
+            val c2 = margin + 215f
+            val c3 = margin + 370f
+            val c4 = pageWidth - margin - 8f
+
+            pFill.color = Color.parseColor("#E3F2FD")
+            canvas.drawRect(margin, y, pageWidth - margin, y + 20f, pFill)
+            canvas.drawRect(margin, y, pageWidth - margin, y + 20f, pBorder)
+            pCatRight.color = Color.parseColor("#0D47A1")
+            canvas.drawText("Rate", c1, y + 14f, pCatRight)
+            canvas.drawText("Kgs", c2, y + 14f, pCatRight)
+            canvas.drawText("Kgs x Rate", c3, y + 14f, pCatRight)
+            canvas.drawText("Noted Amt", c4, y + 14f, pCatRight)
+            y += 20f
+
+            var sumRateKgs = 0.0
+            var sumRateCalc = 0.0
+            var sumRateNoted = 0.0
+
+            for (r in lastRateSummaryList) {
+                y = newPageIfNeeded(y, 19f)
+                sumRateKgs += r.totalKgs
+                sumRateCalc += r.calcAmount
+                sumRateNoted += r.notedAmount
+
+                canvas.drawRect(margin, y, pageWidth - margin, y + 19f, pBorder)
+                pChildRight.color = Color.BLACK
+                canvas.drawText(fmt(r.rate), c1, y + 13.5f, pChildRight)
+                canvas.drawText(fmtQty(r.totalKgs), c2, y + 13.5f, pChildRight)
+                canvas.drawText(fmt(r.calcAmount), c3, y + 13.5f, pChildRight)
+                canvas.drawText(fmt(r.notedAmount), c4, y + 13.5f, pChildRight)
+                y += 19f
+            }
+
+            y = newPageIfNeeded(y, 20f)
+            pFill.color = Color.parseColor("#FFF9C4")
+            canvas.drawRect(margin, y, pageWidth - margin, y + 20f, pFill)
+            canvas.drawRect(margin, y, pageWidth - margin, y + 20f, pBorder)
+            pCatRight.color = Color.BLACK
+            canvas.drawText("TOTAL", c1, y + 14f, pCatRight)
+            canvas.drawText(fmtQty(sumRateKgs), c2, y + 14f, pCatRight)
+            canvas.drawText(fmt(sumRateCalc), c3, y + 14f, pCatRight)
+            canvas.drawText(fmt(sumRateNoted), c4, y + 14f, pCatRight)
+            y += 28f
+
+            // SECTION 2: OPENING CASH BALANCE
+            y = newPageIfNeeded(y, 32f)
             pFill.color = Color.parseColor("#E3F2FD")
             canvas.drawRect(margin, y, pageWidth - margin, y + 24f, pFill)
             canvas.drawRect(margin, y, pageWidth - margin, y + 24f, pBorder)
             pCatLeft.color = Color.parseColor("#0D47A1")
             pCatRight.color = Color.parseColor("#0D47A1")
-            canvas.drawText("1. OPENING CASH BALANCE (OP. BAL)", margin + 8f, y + 16f, pCatLeft)
+            canvas.drawText("2. OPENING CASH BALANCE (OP. BAL)", margin + 8f, y + 16f, pCatLeft)
             canvas.drawText("Rs. ${fmt(lastOpBal)}", pageWidth - margin - 8f, y + 16f, pCatRight)
             y += 32f
 
+            // SECTION 3: INCOMES / COLLECTION
             y = newPageIfNeeded(y, 44f)
             pFill.color = Color.parseColor("#1B5E20")
             canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pFill)
             canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pBorder)
-            canvas.drawText("2. INCOMES / COLLECTION", margin + 8f, y + 15f, pSecHdr)
+            canvas.drawText("3. INCOMES / COLLECTION", margin + 8f, y + 15f, pSecHdr)
             y += 22f
 
             pFill.color = Color.parseColor("#F1F8E9")
@@ -849,11 +975,12 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawText("Rs. ${fmt(lastTotalAvailable)}", pageWidth - margin - 8f, y + 15f, pCatRight)
             y += 30f
 
+            // SECTION 4: EXPENSES
             y = newPageIfNeeded(y, 44f)
             pFill.color = Color.parseColor("#C62828")
             canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pFill)
             canvas.drawRect(margin, y, pageWidth - margin, y + 22f, pBorder)
-            canvas.drawText("3. EXPENSES (CATEGORY-WISE)", margin + 8f, y + 15f, pSecHdr)
+            canvas.drawText("4. EXPENSES (CATEGORY-WISE)", margin + 8f, y + 15f, pSecHdr)
             y += 22f
 
             for ((catName, items) in lastExpenseCategoryMap) {
@@ -889,6 +1016,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawText("Rs. ${fmt(lastTotalExpense)}", pageWidth - margin - 8f, y + 15f, pCatRight)
             y += 30f
 
+            // SECTION 5: CLOSING CASH BALANCE
             y = newPageIfNeeded(y, 28f)
             val clHex = if (lastClosingBal >= 0.0) "#1B5E20" else "#C62828"
             val clBgHex = if (lastClosingBal >= 0.0) "#C8E6C9" else "#FFCDD2"
@@ -897,7 +1025,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             canvas.drawRect(margin, y, pageWidth - margin, y + 26f, pBorder)
             pCatLeft.color = Color.parseColor(clHex)
             pCatRight.color = Color.parseColor(clHex)
-            canvas.drawText("4. CLOSING CASH BALANCE", margin + 8f, y + 17f, pCatLeft)
+            canvas.drawText("5. CLOSING CASH BALANCE", margin + 8f, y + 17f, pCatLeft)
             canvas.drawText("Rs. ${fmt(lastClosingBal)}", pageWidth - margin - 8f, y + 17f, pCatRight)
 
             pdfDoc.finishPage(page)
@@ -966,6 +1094,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
     }
 
     private fun renderDayBookCards(
+        rateSummaryList: List<RateSummaryRow>,
         opBal: Double,
         cashSalesTotal: Double,
         collectionTree: LinkedHashMap<String, ArrayList<TreeEntry>>,
@@ -976,16 +1105,135 @@ class CoconutDayBookActivity : AppCompatActivity() {
         closingBal: Double
     ) {
         contentContainer.removeAllViews()
-        val shareSb = StringBuilder("COCONUT DAY BOOK - $selectedDateStr\n")
-        shareSb.append("Opening Cash Balance : Rs. ${fmt(opBal)}\n\n")
-
+        val shareSb = StringBuilder("COCONUT DAY BOOK - $selectedDateStr\n\n")
         val htmlSb = StringBuilder()
 
-        contentContainer.addView(
-            makeSingleBannerCard("1. OPENING CASH BALANCE (OP. BAL)", "Rs. ${fmt(opBal)}", "#1565C0", "#E3F2FD")
+        // ============================================================
+        // 1. SALES SUMMARY (RATE-WISE) CARD
+        // ============================================================
+        val rateCard = LinearLayout(this)
+        rateCard.orientation = LinearLayout.VERTICAL
+        rateCard.setBackgroundColor(Color.WHITE)
+        rateCard.setPadding(14, 14, 14, 14)
+        val rcLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
         )
-        htmlSb.append("<tr class='op'><td colspan='2'>1. OPENING CASH BALANCE (OP. BAL)</td><td class='r'>${fmt(opBal)}</td></tr>")
+        rcLp.setMargins(0, 0, 0, 12)
+        rateCard.layoutParams = rcLp
 
+        val tvRateHdr = TextView(this)
+        tvRateHdr.text = "1. SALES SUMMARY (RATE-WISE)"
+        tvRateHdr.textSize = 14f
+        tvRateHdr.setTypeface(null, Typeface.BOLD)
+        tvRateHdr.setTextColor(Color.WHITE)
+        tvRateHdr.setBackgroundColor(Color.parseColor("#0D47A1"))
+        tvRateHdr.setPadding(14, 12, 14, 12)
+        rateCard.addView(tvRateHdr)
+
+        // Table Column Header Row
+        val rateColRow = LinearLayout(this)
+        rateColRow.orientation = LinearLayout.HORIZONTAL
+        rateColRow.setBackgroundColor(Color.parseColor("#E3F2FD"))
+        rateColRow.setPadding(10, 10, 10, 10)
+        val rColLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        rColLp.setMargins(0, 6, 0, 2)
+        rateColRow.layoutParams = rColLp
+
+        fun makeRateCell(txt: String, weight: Float, colorInt: Int, bold: Boolean = false): TextView {
+            return TextView(this).apply {
+                text = txt
+                textSize = 12f
+                setTextColor(colorInt)
+                if (bold) setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+            }
+        }
+
+        rateColRow.addView(makeRateCell("Rate", 0.9f, Color.parseColor("#0D47A1"), true))
+        rateColRow.addView(makeRateCell("Kgs", 0.95f, Color.parseColor("#0D47A1"), true))
+        rateColRow.addView(makeRateCell("Kgs × Rate", 1.15f, Color.parseColor("#0D47A1"), true))
+        rateColRow.addView(makeRateCell("Noted Amt", 1.15f, Color.parseColor("#0D47A1"), true))
+        rateCard.addView(rateColRow)
+
+        shareSb.append("=== 1. SALES SUMMARY (RATE-WISE) ===\n")
+        htmlSb.append("<tr class='sec'><td colspan='4'>1. SALES SUMMARY (RATE-WISE)</td></tr>")
+        htmlSb.append("<tr class='subhdr'><th style='text-align:right;'>Rate</th><th style='text-align:right;'>Kgs</th><th style='text-align:right;'>Kgs × Rate</th><th style='text-align:right;'>Noted Amt</th></tr>")
+
+        var totRateKgs = 0.0
+        var totRateCalc = 0.0
+        var totRateNoted = 0.0
+
+        if (rateSummaryList.isEmpty()) {
+            val tvEmpty = TextView(this).apply {
+                text = "No sales recorded on $selectedDateStr"
+                textSize = 12.5f
+                setTextColor(Color.DKGRAY)
+                setPadding(10, 10, 10, 10)
+            }
+            rateCard.addView(tvEmpty)
+            htmlSb.append("<tr><td colspan='4' style='text-align:center;'>No sales recorded</td></tr>")
+        } else {
+            rateSummaryList.forEachIndexed { idx, r ->
+                totRateKgs += r.totalKgs
+                totRateCalc += r.calcAmount
+                totRateNoted += r.notedAmount
+
+                val dataRow = LinearLayout(this)
+                dataRow.orientation = LinearLayout.HORIZONTAL
+                dataRow.setBackgroundColor(if (idx % 2 == 0) Color.WHITE else Color.parseColor("#F8FAFC"))
+                dataRow.setPadding(10, 9, 10, 9)
+
+                dataRow.addView(makeRateCell(fmt(r.rate), 0.9f, Color.BLACK, true))
+                dataRow.addView(makeRateCell(fmtQty(r.totalKgs), 0.95f, Color.BLACK, false))
+                dataRow.addView(makeRateCell(fmt(r.calcAmount), 1.15f, Color.DKGRAY, false))
+                dataRow.addView(makeRateCell(fmt(r.notedAmount), 1.15f, Color.parseColor("#1B5E20"), true))
+                rateCard.addView(dataRow)
+
+                shareSb.append("Rate ${fmt(r.rate)} : ${fmtQty(r.totalKgs)} Kgs | Calc: ${fmt(r.calcAmount)} | Noted: ${fmt(r.notedAmount)}\n")
+                htmlSb.append("<tr><td class='r'>${fmt(r.rate)}</td><td class='r'>${fmtQty(r.totalKgs)}</td><td class='r'>${fmt(r.calcAmount)}</td><td class='r'>${fmt(r.notedAmount)}</td></tr>")
+            }
+
+            // Grand Total Row for Rate-wise Summary
+            val rateTotRow = LinearLayout(this)
+            rateTotRow.orientation = LinearLayout.HORIZONTAL
+            rateTotRow.setBackgroundColor(Color.parseColor("#FFF9C4"))
+            rateTotRow.setPadding(10, 11, 10, 11)
+            val rtLp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            rtLp.setMargins(0, 4, 0, 0)
+            rateTotRow.layoutParams = rtLp
+
+            rateTotRow.addView(makeRateCell("TOTAL", 0.9f, Color.BLACK, true))
+            rateTotRow.addView(makeRateCell(fmtQty(totRateKgs), 0.95f, Color.BLACK, true))
+            rateTotRow.addView(makeRateCell(fmt(totRateCalc), 1.15f, Color.BLACK, true))
+            rateTotRow.addView(makeRateCell(fmt(totRateNoted), 1.15f, Color.parseColor("#0D47A1"), true))
+            rateCard.addView(rateTotRow)
+
+            shareSb.append("TOTAL SALES : ${fmtQty(totRateKgs)} Kgs | Calc: Rs. ${fmt(totRateCalc)} | Noted: Rs. ${fmt(totRateNoted)}\n\n")
+            htmlSb.append("<tr class='tot'><td class='r'>TOTAL</td><td class='r'>${fmtQty(totRateKgs)}</td><td class='r'>${fmt(totRateCalc)}</td><td class='r'>${fmt(totRateNoted)}</td></tr>")
+        }
+
+        contentContainer.addView(rateCard)
+
+        // ============================================================
+        // 2. OPENING CASH BALANCE
+        // ============================================================
+        shareSb.append("Opening Cash Balance : Rs. ${fmt(opBal)}\n\n")
+        contentContainer.addView(
+            makeSingleBannerCard("2. OPENING CASH BALANCE (OP. BAL)", "Rs. ${fmt(opBal)}", "#1565C0", "#E3F2FD")
+        )
+        htmlSb.append("<tr class='op'><td colspan='3'>2. OPENING CASH BALANCE (OP. BAL)</td><td class='r'>${fmt(opBal)}</td></tr>")
+
+        // ============================================================
+        // 3. INCOMES / COLLECTION
+        // ============================================================
         val colCard = LinearLayout(this)
         colCard.orientation = LinearLayout.VERTICAL
         colCard.setBackgroundColor(Color.WHITE)
@@ -998,7 +1246,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         colCard.layoutParams = colLp
 
         val tvColHdr = TextView(this)
-        tvColHdr.text = "2. INCOMES / COLLECTION"
+        tvColHdr.text = "3. INCOMES / COLLECTION"
         tvColHdr.textSize = 14f
         tvColHdr.setTypeface(null, Typeface.BOLD)
         tvColHdr.setTextColor(Color.WHITE)
@@ -1006,7 +1254,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         tvColHdr.setPadding(14, 12, 14, 12)
         colCard.addView(tvColHdr)
 
-        shareSb.append("=== 2. INCOMES / COLLECTION ===\n")
+        shareSb.append("=== 3. INCOMES / COLLECTION ===\n")
 
         val cashSalesRow = LinearLayout(this)
         cashSalesRow.orientation = LinearLayout.HORIZONTAL
@@ -1039,19 +1287,22 @@ class CoconutDayBookActivity : AppCompatActivity() {
         colCard.addView(cashSalesRow)
 
         shareSb.append("• Cash Sales : Rs. ${fmt(cashSalesTotal)}\n")
-        htmlSb.append("<tr class='cat'><td>Cash Sales</td><td>Total Cash Sales</td><td class='r'>${fmt(cashSalesTotal)}</td></tr>")
+        htmlSb.append("<tr class='cat'><td colspan='2'>Cash Sales</td><td>Total Cash Sales</td><td class='r'>${fmt(cashSalesTotal)}</td></tr>")
 
         appendTreeBranches(colCard, "#1B5E20", "#F1F8E9", collectionTree, shareSb, htmlSb)
 
         colCard.addView(makeSummaryStripRow("Today Collection Total", "Rs. ${fmt(todayCollection)}", "#E8F5E9", "#1B5E20"))
-        htmlSb.append("<tr class='tot'><td colspan='2'>Today Collection Total</td><td class='r'>${fmt(todayCollection)}</td></tr>")
+        htmlSb.append("<tr class='tot'><td colspan='3'>Today Collection Total</td><td class='r'>${fmt(todayCollection)}</td></tr>")
 
         colCard.addView(makeSummaryStripRow("Total Cash Available (Op.Cash + Cash In)", "Rs. ${fmt(totalWithOpBal)}", "#FFF9C4", "#1B5E20"))
         shareSb.append("Total Cash Available : Rs. ${fmt(totalWithOpBal)}\n\n")
-        htmlSb.append("<tr class='tot'><td colspan='2'>Total Cash Available (Op.Cash + Cash In)</td><td class='r'>${fmt(totalWithOpBal)}</td></tr>")
+        htmlSb.append("<tr class='tot'><td colspan='3'>Total Cash Available (Op.Cash + Cash In)</td><td class='r'>${fmt(totalWithOpBal)}</td></tr>")
 
         contentContainer.addView(colCard)
 
+        // ============================================================
+        // 4. EXPENSES (CATEGORY-WISE)
+        // ============================================================
         val expSectionCard = LinearLayout(this)
         expSectionCard.orientation = LinearLayout.VERTICAL
         expSectionCard.setBackgroundColor(Color.WHITE)
@@ -1064,7 +1315,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         expSectionCard.layoutParams = expSecLp
 
         val tvExpMainHdr = TextView(this)
-        tvExpMainHdr.text = "3. EXPENSES (CATEGORY-WISE)"
+        tvExpMainHdr.text = "4. EXPENSES (CATEGORY-WISE)"
         tvExpMainHdr.textSize = 14f
         tvExpMainHdr.setTypeface(null, Typeface.BOLD)
         tvExpMainHdr.setTextColor(Color.WHITE)
@@ -1072,7 +1323,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         tvExpMainHdr.setPadding(14, 12, 14, 12)
         expSectionCard.addView(tvExpMainHdr)
 
-        shareSb.append("=== 3. EXPENSES (CATEGORY-WISE) ===\n")
+        shareSb.append("=== 4. EXPENSES (CATEGORY-WISE) ===\n")
 
         for ((catName, items) in expenseCategoryMap) {
             var catSum = 0.0
@@ -1114,7 +1365,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             singleCatBox.addView(catHeaderRow)
 
             shareSb.append("[$catName] : Rs. ${fmt(catSum)}\n")
-            htmlSb.append("<tr class='cat'><td>$catName (${items.size})</td><td>Category Total</td><td class='r'>${fmt(catSum)}</td></tr>")
+            htmlSb.append("<tr class='cat'><td colspan='2'>$catName (${items.size})</td><td>Category Total</td><td class='r'>${fmt(catSum)}</td></tr>")
 
             for (item in items) {
                 val itemRow = LinearLayout(this)
@@ -1148,7 +1399,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
                 singleCatBox.addView(itemRow)
 
                 shareSb.append("   • ${item.label} : Rs. ${fmt(item.amount)}\n")
-                htmlSb.append("<tr class='child'><td class='indent'>${item.label}</td><td>${item.subInfo}</td><td class='r'>${fmt(item.amount)}</td></tr>")
+                htmlSb.append("<tr class='child'><td colspan='2' class='indent'>${item.label}</td><td>${item.subInfo}</td><td class='r'>${fmt(item.amount)}</td></tr>")
             }
 
             expSectionCard.addView(singleCatBox)
@@ -1156,14 +1407,17 @@ class CoconutDayBookActivity : AppCompatActivity() {
 
         expSectionCard.addView(makeSummaryStripRow("Total Expenses (-)", "Rs. ${fmt(totalExpense)}", "#FFF9C4", "#C62828"))
         shareSb.append("Total Expenses (-) : Rs. ${fmt(totalExpense)}\n\n")
-        htmlSb.append("<tr class='tot'><td colspan='2'>Total Expenses (-)</td><td class='r'>${fmt(totalExpense)}</td></tr>")
+        htmlSb.append("<tr class='tot'><td colspan='3'>Total Expenses (-)</td><td class='r'>${fmt(totalExpense)}</td></tr>")
 
         contentContainer.addView(expSectionCard)
 
+        // ============================================================
+        // 5. CLOSING CASH BALANCE
+        // ============================================================
         val clColor = if (closingBal >= 0.0) "#1B5E20" else "#C62828"
         val clBg = if (closingBal >= 0.0) "#C8E6C9" else "#FFCDD2"
         contentContainer.addView(
-            makeSingleBannerCard("4. CLOSING CASH BALANCE", "Rs. ${fmt(closingBal)}", clColor, clBg)
+            makeSingleBannerCard("5. CLOSING CASH BALANCE", "Rs. ${fmt(closingBal)}", clColor, clBg)
         )
 
         shareSb.append("\n------------------------------\n")
@@ -1174,7 +1428,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
         shareSb.append("CLOSING CASH     : Rs. ${fmt(closingBal)}\n")
         shareText = shareSb.toString()
 
-        htmlSb.append("<tr class='cl'><td colspan='2'>4. CLOSING CASH BALANCE</td><td class='r'>${fmt(closingBal)}</td></tr>")
+        htmlSb.append("<tr class='cl'><td colspan='3'>5. CLOSING CASH BALANCE</td><td class='r'>${fmt(closingBal)}</td></tr>")
 
         printableHtml = """
             <html>
@@ -1189,6 +1443,8 @@ class CoconutDayBookActivity : AppCompatActivity() {
                 th, td { border: 1px solid #000; padding: 6px; }
                 th { background: #E0E0E0; text-align: left; }
                 td.r { text-align: right; font-weight: bold; }
+                tr.sec td { background: #0D47A1; color: #FFF; font-weight: bold; }
+                tr.subhdr th { background: #E3F2FD; color: #0D47A1; }
                 tr.op td { background: #E3F2FD; font-weight: bold; font-size: 13px; }
                 tr.cat td { background: #F5F5F5; font-weight: bold; }
                 tr.child td.indent { padding-left: 24px; }
@@ -1201,13 +1457,6 @@ class CoconutDayBookActivity : AppCompatActivity() {
                 <h2>SHOP NO B98, PERIYAR VEGETABLE MARKET, KOYAMBEDU</h2>
                 <h3>COCONUT DAY BOOK  |  DATE: $selectedDateStr</h3>
                 <table>
-                    <thead>
-                        <tr>
-                            <th>PARTICULARS / CATEGORY</th>
-                            <th>DETAILS / MODE</th>
-                            <th style="text-align:right;">AMOUNT (Rs)</th>
-                        </tr>
-                    </thead>
                     <tbody>
                         $htmlSb
                     </tbody>
@@ -1261,7 +1510,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
             card.addView(parentRow)
 
             shareSb.append("• $categoryName : Rs. ${fmt(catSum)}\n")
-            htmlSb.append("<tr class='cat'><td>$arrowChar $categoryName (${children.size})</td><td>Category Total</td><td class='r'>${fmt(catSum)}</td></tr>")
+            htmlSb.append("<tr class='cat'><td colspan='2'>$arrowChar $categoryName (${children.size})</td><td>Category Total</td><td class='r'>${fmt(catSum)}</td></tr>")
 
             if (children.isNotEmpty()) {
                 val childrenBox = LinearLayout(this)
@@ -1297,7 +1546,7 @@ class CoconutDayBookActivity : AppCompatActivity() {
                     childrenBox.addView(childRow)
 
                     shareSb.append("   $branchPrefix${entry.label} : Rs. ${fmt(entry.amount)}\n")
-                    htmlSb.append("<tr class='child'><td class='indent'>$branchPrefix${entry.label}</td><td>${entry.subInfo}</td><td class='r'>${fmt(entry.amount)}</td></tr>")
+                    htmlSb.append("<tr class='child'><td colspan='2' class='indent'>$branchPrefix${entry.label}</td><td>${entry.subInfo}</td><td class='r'>${fmt(entry.amount)}</td></tr>")
                 }
 
                 parentRow.setOnClickListener {
