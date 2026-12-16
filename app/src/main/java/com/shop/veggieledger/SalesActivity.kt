@@ -78,6 +78,7 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llCoconut2ColSection: LinearLayout
     private lateinit var etCocoKgs: EditText
     private lateinit var etCocoRate: EditText
+    private lateinit var etCocoAmount: EditText
     private lateinit var spCocoType: Spinner
     private lateinit var spCocoQuality: Spinner
 
@@ -623,7 +624,7 @@ class SalesActivity : AppCompatActivity() {
         })
         rootContainer.addView(topHeader)
 
-        // MAIN 2-COLUMN BODY (Fits on single screen cleanly)
+        // MAIN 2-COLUMN BODY
         llNewBillView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(4))
@@ -872,8 +873,6 @@ class SalesActivity : AppCompatActivity() {
 
         // -----------------------------------------------------------
         // ROW 4 & 5 (2 COLUMNS): COCONUT ENTRY
-        //   Row 4: KGs *  |  Rate / Kg *
-        //   Row 5: Coconut Type (BIG/MEDIUM/PODI)  |  Coconut Quality (GOOD/DAMAGE/...)
         // -----------------------------------------------------------
         llCoconut2ColSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -925,9 +924,7 @@ class SalesActivity : AppCompatActivity() {
         llNewBillView.addView(llCoconut2ColSection)
 
         // -----------------------------------------------------------
-        // ROW 4 & 5 (2 COLUMNS): ONION ENTRY (Shown only when non-Coconut selected)
-        //   Row 4: KGs *  |  Rate / Kg *
-        //   Row 5: Bags (x₹10)  |  Base Amount
+        // ROW 4 & 5 (2 COLUMNS): ONION ENTRY
         // -----------------------------------------------------------
         llOnion2ColSection = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
