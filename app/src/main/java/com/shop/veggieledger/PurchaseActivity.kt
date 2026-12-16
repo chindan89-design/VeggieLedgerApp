@@ -80,8 +80,11 @@ class PurchaseActivity : AppCompatActivity() {
     private lateinit var tvSummaryBagCharges: TextView
     private lateinit var tvGrandTotal: TextView
 
-    // Edit Bill Tab Views
+    // Edit Bill Tab Views (Date Filter -> Supplier Purchase List -> Edit & Delete)
+    private lateinit var etEditFilterDate: EditText
+    private lateinit var tvEditListCount: TextView
     private lateinit var spSavedPurchases: Spinner
+    private lateinit var llEditFormFieldsContainer: LinearLayout
     private lateinit var etEditDate: EditText
     private lateinit var etEditBillNo: EditText
     private lateinit var actvEditSupplier: AutoCompleteTextView
@@ -123,7 +126,7 @@ class PurchaseActivity : AppCompatActivity() {
         var grossKgs: Double,
         var keethuKgs: Double,
         var kudumiKgs: Double,
-        var kgs: Double, // Net Kgs
+        var kgs: Double,
         var ratePerKg: Double,
         var amount: Double
     )
@@ -134,6 +137,7 @@ class PurchaseActivity : AppCompatActivity() {
         val billNumInt: Int,
         val createdAtMs: Long,
         val dateStr: String,
+        val dateYmd: Int,
         val label: String,
         val supplierName: String,
         val paymentMode: String,
@@ -153,12 +157,14 @@ class PurchaseActivity : AppCompatActivity() {
     private val supplierNames = ArrayList<String>()
     private val supplierOutstandingMap = HashMap<String, Double>()
     private val addedItems = ArrayList<PurchaseLineItem>()
-    private val savedPurchases = ArrayList<SavedPurchaseDoc>()
+    private val allSavedPurchases = ArrayList<SavedPurchaseDoc>()
+    private val filteredSavedPurchases = ArrayList<SavedPurchaseDoc>()
 
     private val itemOptions = listOf("COCONUT", "Onion", "Tomato", "Potato")
     private val paymentModes = listOf("Credit", "Cash", "GPay / UPI", "Multiple / Split")
 
     private var selectedDateStr = ""
+    private var editFilterDateStr = ""
     private var editingItemIndex = -1
     private var isEditBillMode = false
     private var isPopulatingEdit = false
@@ -187,7 +193,9 @@ class PurchaseActivity : AppCompatActivity() {
         val cal = Calendar.getInstance()
         val sdf = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
         selectedDateStr = sdf.format(cal.time)
+        editFilterDateStr = selectedDateStr
         etPurchaseDate.setText(selectedDateStr)
+        etEditFilterDate.setText(editFilterDateStr)
 
         etPurchaseDate.setOnClickListener {
             DatePickerDialog(
@@ -200,6 +208,22 @@ class PurchaseActivity : AppCompatActivity() {
                 cal.get(Calendar.YEAR),
                 cal.get(Calendar.MONTH),
                 cal.get(Calendar.DAY_OF_MONTH)
+            ).show()
+        }
+
+        etEditFilterDate.setOnClickListener {
+            val fCal = Calendar.getInstance()
+            DatePickerDialog(
+                this,
+                { _, y, m, d ->
+                    fCal.set(y, m, d)
+                    editFilterDateStr = sdf.format(fCal.time)
+                    etEditFilterDate.setText(editFilterDateStr)
+                    applyEditDateFilter()
+                },
+                fCal.get(Calendar.YEAR),
+                fCal.get(Calendar.MONTH),
+                fCal.get(Calendar.DAY_OF_MONTH)
             ).show()
         }
 
@@ -242,6 +266,51 @@ class PurchaseActivity : AppCompatActivity() {
         else String.format(Locale.US, "%.2f", v)
     }
 
+    private fun dateToYmd(dateStr: String): Int {
+        val clean = dateStr.trim().substringBefore(" ")
+        val parts = clean.split("-", "/", ".")
+        if (parts.size != 3) return -1
+        val p0 = parts[0].trim().toIntOrNull() ?: return -1
+        val p1 = parts[1].trim().toIntOrNull() ?: return -1
+        val p2 = parts[2].trim().toIntOrNull() ?: return -1
+        return if (p0 > 1000) (p0 * 10000) + (p1 * 100) + p2
+        else ((if (p2 < 100) 2000 + p2 else p2) * 10000) + (p1 * 100) + p0
+    }
+
+    private fun extractDocDateStrAndYmd(doc: DocumentSnapshot): Pair<String, Int> {
+        val rawDate = doc.get("date") ?: doc.get("purchaseDate") ?: doc.get("billDate")
+        if (rawDate is Number) {
+            val num = rawDate.toLong()
+            if (num in 30000..70000) {
+                val baseCal = Calendar.getInstance().apply {
+                    clear()
+                    set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                    add(Calendar.DAY_OF_YEAR, num.toInt())
+                }
+                val s = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(baseCal.time)
+                return Pair(s, dateToYmd(s))
+            } else if (num > 1000000000L) {
+                val ms = if (num < 100000000000L) num * 1000L else num
+                val c = Calendar.getInstance().apply { timeInMillis = ms }
+                val s = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(c.time)
+                return Pair(s, dateToYmd(s))
+            }
+        }
+        val str = (rawDate?.toString() ?: "").trim()
+        val asLong = str.toLongOrNull()
+        if (asLong != null && asLong in 30000..70000) {
+            val baseCal = Calendar.getInstance().apply {
+                clear()
+                set(1899, Calendar.DECEMBER, 30, 12, 0, 0)
+                add(Calendar.DAY_OF_YEAR, asLong.toInt())
+            }
+            val s = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(baseCal.time)
+            return Pair(s, dateToYmd(s))
+        }
+        val eff = str.ifEmpty { selectedDateStr }
+        return Pair(eff, dateToYmd(eff))
+    }
+
     private fun isCoconutSelected(): Boolean {
         val item = spItem.selectedItem?.toString() ?: "COCONUT"
         return item.equals("COCONUT", ignoreCase = true)
@@ -252,7 +321,6 @@ class PurchaseActivity : AppCompatActivity() {
         return item.equals("COCONUT", ignoreCase = true)
     }
 
-    // 3% Kudumi calculation: < 0.5 same integer, >= 0.5 add +1
     private fun calculateKudumi3Percent(grossKgs: Double): Double {
         if (grossKgs <= 0.0) return 0.0
         val rawKudumi = grossKgs * 0.03
@@ -275,7 +343,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
     }
 
-    // autoFillKudumi = true when Gross Kgs changes; false when user edits Kudumi/Keethu/Nos directly
     private fun recalculateCoconutPreview(autoFillKudumi: Boolean = false) {
         if (!isCoconutSelected()) return
         val nos = etCoconutNos.text.toString().trim().toIntOrNull() ?: 0
@@ -804,7 +871,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // COCONUT NOS ROW
         etCoconutNos = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER, tintedBg = true).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -830,7 +896,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
         llNewBillContainer.addView(llCoconutNosRow)
 
-        // KGS & RATE ROW
         tvPurchaseKgsLabel = TextView(this).apply {
             text = "Gross Kgs *"
             textSize = 12f
@@ -842,7 +907,6 @@ class PurchaseActivity : AppCompatActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    // Auto-fills 3% Kudumi when Gross Kgs is typed
                     recalculateCoconutPreview(autoFillKudumi = true)
                 }
                 override fun afterTextChanged(s: Editable?) {}
@@ -866,7 +930,6 @@ class PurchaseActivity : AppCompatActivity() {
             )
         )
 
-        // COCONUT ONLY: கீத்து (Manual) | குடுமி (Auto 3% - Editable, can set to 0)
         etKeethuKgs = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -925,7 +988,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
         llNewBillContainer.addView(tvCoconutNetPreview)
 
-        // NON-COCONUT ONLY: No. of Bags | Bag Charge
         etBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
             setText("0")
         }
@@ -1142,7 +1204,7 @@ class PurchaseActivity : AppCompatActivity() {
         llNewBillContainer.addView(summaryBox)
 
         // ==========================================
-        // 2. EDIT BILL CONTAINER
+        // 2. EDIT BILL CONTAINER (DATE FILTER -> SUPPLIER LIST -> EDIT & DELETE)
         // ==========================================
         llEditBillContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1150,9 +1212,56 @@ class PurchaseActivity : AppCompatActivity() {
         }
         body.addView(llEditBillContainer)
 
+        // Step A: Select Purchase Date to list suppliers purchased on that date
+        val filterDateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        etEditFilterDate = makeStyledEdit("dd-MM-yyyy", InputType.TYPE_CLASS_TEXT, tintedBg = true, readOnly = true).apply {
+            isClickable = true
+        }
+        val btnFilterCal = TextView(this).apply {
+            text = "📅"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            background = roundBg(headerBlue, 8)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { etEditFilterDate.performClick() }
+        }
+        filterDateRow.addView(etEditFilterDate)
+        filterDateRow.addView(btnFilterCal)
+
+        tvEditListCount = TextView(this).apply {
+            text = "Select Date to view purchased suppliers"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(headerDarkBlue)
+            setPadding(2, dp(6), 0, 0)
+        }
+
+        llEditBillContainer.addView(
+            makeFieldCard(
+                "1. Select Purchase Date",
+                required = true,
+                contentView = filterDateRow,
+                footerView = tvEditListCount
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(8)
+                }
+            }
+        )
+
+        // Step B: Supplier Purchase List for Selected Date
         spSavedPurchases = Spinner(this).apply {
             background = roundBg(fieldBlueTint, 8, borderBlue, 1)
-            minimumHeight = dp(42)
+            minimumHeight = dp(44)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1165,7 +1274,7 @@ class PurchaseActivity : AppCompatActivity() {
             }
         }
         llEditBillContainer.addView(
-            makeFieldCard("Select Saved Purchase Bill (Latest First)", required = true, contentView = spSavedPurchases).apply {
+            makeFieldCard("2. Purchased Suppliers on Selected Date", required = true, contentView = spSavedPurchases).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1174,6 +1283,12 @@ class PurchaseActivity : AppCompatActivity() {
                 }
             }
         )
+
+        // Step C: Editable Form + Update & Delete Buttons
+        llEditFormFieldsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        llEditBillContainer.addView(llEditFormFieldsContainer)
 
         val editDateBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1202,7 +1317,7 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etEditBillNo)
         }
 
-        llEditBillContainer.addView(
+        llEditFormFieldsContainer.addView(
             twoColumnPair(
                 makeFieldCard("Purchase Date", required = true, contentView = editDateBox),
                 makeFieldCard("Bill No", required = false, contentView = editBillBox)
@@ -1241,7 +1356,7 @@ class PurchaseActivity : AppCompatActivity() {
             addView(spEditPaymentMode)
         }
 
-        llEditBillContainer.addView(
+        llEditFormFieldsContainer.addView(
             twoColumnPair(
                 makeFieldCard("Supplier", required = true, contentView = editSupBox),
                 makeFieldCard("Payment Mode", required = true, contentView = editModeBox)
@@ -1275,7 +1390,7 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etEditLotId)
         }
 
-        llEditBillContainer.addView(
+        llEditFormFieldsContainer.addView(
             twoColumnPair(
                 makeFieldCard("Item", required = true, contentView = editItemBox),
                 makeFieldCard("Stock Lot ID", required = false, contentView = editLotBox)
@@ -1305,7 +1420,7 @@ class PurchaseActivity : AppCompatActivity() {
             }
             addView(makeFieldCard("Coconut Nos (தேங்காய் எண்ணிக்கை)", required = false, contentView = editCocoNosBox))
         }
-        llEditBillContainer.addView(llEditCoconutNosRow)
+        llEditFormFieldsContainer.addView(llEditCoconutNosRow)
 
         tvEditKgsLabel = TextView(this).apply {
             text = "Gross Kgs *"
@@ -1342,7 +1457,7 @@ class PurchaseActivity : AppCompatActivity() {
             addView(etEditRate)
         }
 
-        llEditBillContainer.addView(
+        llEditFormFieldsContainer.addView(
             twoColumnPair(
                 makeFieldCard("Gross Kgs", required = true, contentView = editKgsBox, customTitleView = tvEditKgsLabel),
                 makeFieldCard("Rate / Kg (Rs)", required = true, contentView = editRateBox)
@@ -1389,7 +1504,7 @@ class PurchaseActivity : AppCompatActivity() {
             makeFieldCard("கீத்து (Manual Kgs)", required = false, contentView = editKeethuBox),
             makeFieldCard("குடுமி (Auto 3% / Editable)", required = false, contentView = editKudumiBox)
         )
-        llEditBillContainer.addView(llEditCoconutRow)
+        llEditFormFieldsContainer.addView(llEditCoconutRow)
 
         tvEditCoconutPreview = TextView(this).apply {
             text = "Nos: 0  |  Gross: 0.00 kg  |  கீத்து: 0.00  |  குடுமி: 0  ➔  Net Kgs: 0.00"
@@ -1405,7 +1520,7 @@ class PurchaseActivity : AppCompatActivity() {
                 bottomMargin = dp(8)
             }
         }
-        llEditBillContainer.addView(tvEditCoconutPreview)
+        llEditFormFieldsContainer.addView(tvEditCoconutPreview)
 
         etEditBags = makeStyledEdit("0", InputType.TYPE_CLASS_NUMBER).apply {
             addTextChangedListener(object : TextWatcher {
@@ -1439,14 +1554,14 @@ class PurchaseActivity : AppCompatActivity() {
             makeFieldCard("No. of Bags", required = false, contentView = editBagsBox),
             makeFieldCard("Bag Charge / Bag (Rs)", required = false, contentView = editBagChargeBox)
         )
-        llEditBillContainer.addView(llEditBagsRow)
+        llEditFormFieldsContainer.addView(llEditBagsRow)
 
         etEditAmount = makeStyledEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tintedBg = true)
         val editAmtBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(etEditAmount)
         }
-        llEditBillContainer.addView(
+        llEditFormFieldsContainer.addView(
             makeFieldCard("Grand Total Amount (Rs)", required = true, contentView = editAmtBox).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1495,7 +1610,7 @@ class PurchaseActivity : AppCompatActivity() {
 
         editActionsRow.addView(btnUpdateBill)
         editActionsRow.addView(btnDeleteBill)
-        llEditBillContainer.addView(editActionsRow)
+        llEditFormFieldsContainer.addView(editActionsRow)
 
         // Bottom Actions (New Bill)
         bottomActionsBar = LinearLayout(this).apply {
@@ -1645,7 +1760,6 @@ class PurchaseActivity : AppCompatActivity() {
         }
 
         val keethuKgs = if (isCoco) (etKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
-        // Uses user's edited Kudumi value (including 0 if user cleared or set 0)
         val kudumiKgs = if (isCoco) (etKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
         val netKgs = if (isCoco) (grossKgs - keethuKgs - kudumiKgs).coerceAtLeast(0.0) else grossKgs
 
@@ -1982,18 +2096,19 @@ class PurchaseActivity : AppCompatActivity() {
     }
 
     // ==========================================
-    // EDIT MODE: DESCENDING ORDER + FULL MODEL
+    // EDIT MODE: DATE FILTER -> SUPPLIER LIST -> EDIT & DELETE
     // ==========================================
     private fun loadSavedPurchasesForEdit() {
+        tvEditListCount.text = "Loading purchases..."
         db.collection("purchases")
             .get()
             .addOnSuccessListener { snap ->
-                savedPurchases.clear()
+                allSavedPurchases.clear()
                 for (doc in snap.documents) {
                     val bNo = (doc.getString("billNo") ?: "").trim()
                     val bInt = bNo.filter { it.isDigit() }.toIntOrNull() ?: 0
                     val createdMs = doc.getLong("createdAt") ?: 0L
-                    val dt = (doc.getString("date") ?: selectedDateStr).trim()
+                    val (dt, dtYmd) = extractDocDateStrAndYmd(doc)
                     val sup = (doc.getString("supplierName") ?: doc.getString("name") ?: "").trim()
                     val pMode = (doc.getString("paymentMode") ?: "Credit").trim()
 
@@ -2028,14 +2143,15 @@ class PurchaseActivity : AppCompatActivity() {
                     }
                     val amt = safeDouble(doc, "grandTotal", "amount")
 
-                    val lbl = "$bNo | $dt | $sup ($itm) | ₹${fmtMoney(amt)}"
-                    savedPurchases.add(
+                    val lbl = "$sup  |  $bNo ($itm)  |  ₹${fmtMoney(amt)}"
+                    allSavedPurchases.add(
                         SavedPurchaseDoc(
                             docId = doc.id,
                             billNo = bNo,
                             billNumInt = bInt,
                             createdAtMs = createdMs,
                             dateStr = dt,
+                            dateYmd = dtYmd,
                             label = lbl,
                             supplierName = sup,
                             paymentMode = pMode,
@@ -2054,23 +2170,52 @@ class PurchaseActivity : AppCompatActivity() {
                     )
                 }
 
-                savedPurchases.sortWith(
-                    compareByDescending<SavedPurchaseDoc> { it.billNumInt }
-                        .thenByDescending { it.createdAtMs }
-                        .thenByDescending { it.billNo }
-                )
-
-                val labels = savedPurchases.map { it.label }
-                spSavedPurchases.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-                if (savedPurchases.isNotEmpty()) {
-                    populateEditPurchaseForm(0)
-                }
+                applyEditDateFilter()
+            }
+            .addOnFailureListener { e ->
+                tvEditListCount.text = "Error: ${e.message}"
             }
     }
 
+    private fun applyEditDateFilter() {
+        val targetYmd = dateToYmd(editFilterDateStr)
+        filteredSavedPurchases.clear()
+        for (p in allSavedPurchases) {
+            if (targetYmd != -1 && p.dateYmd == targetYmd) {
+                filteredSavedPurchases.add(p)
+            }
+        }
+
+        filteredSavedPurchases.sortWith(
+            compareBy<SavedPurchaseDoc> { it.billNumInt }
+                .thenBy { it.createdAtMs }
+                .thenBy { it.billNo }
+        )
+
+        if (filteredSavedPurchases.isEmpty()) {
+            tvEditListCount.text = "No purchases found on $editFilterDateStr"
+            spSavedPurchases.adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("No purchases on $editFilterDateStr")
+            )
+            llEditFormFieldsContainer.visibility = View.GONE
+        } else {
+            tvEditListCount.text = "${filteredSavedPurchases.size} supplier purchase(s) found on $editFilterDateStr"
+            val labels = filteredSavedPurchases.map { it.label }
+            spSavedPurchases.adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_spinner_dropdown_item,
+                labels
+            )
+            llEditFormFieldsContainer.visibility = View.VISIBLE
+            populateEditPurchaseForm(0)
+        }
+    }
+
     private fun populateEditPurchaseForm(pos: Int) {
-        if (pos !in savedPurchases.indices) return
-        val p = savedPurchases[pos]
+        if (pos !in filteredSavedPurchases.indices) return
+        val p = filteredSavedPurchases[pos]
         isPopulatingEdit = true
 
         etEditDate.setText(p.dateStr)
@@ -2103,8 +2248,8 @@ class PurchaseActivity : AppCompatActivity() {
 
     private fun updateSavedPurchaseBill() {
         val pos = spSavedPurchases.selectedItemPosition
-        if (pos !in savedPurchases.indices) return
-        val target = savedPurchases[pos]
+        if (pos !in filteredSavedPurchases.indices) return
+        val target = filteredSavedPurchases[pos]
 
         val dt = etEditDate.text.toString().trim()
         val bNo = etEditBillNo.text.toString().trim()
@@ -2118,7 +2263,6 @@ class PurchaseActivity : AppCompatActivity() {
         val grossKgs = etEditKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
         val rate = etEditRate.text.toString().trim().toDoubleOrNull() ?: 0.0
         val keethuKgs = if (isCoco) (etEditKeethuKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
-        // Uses user's edited Kudumi value in Edit Mode as well
         val kudumiKgs = if (isCoco) (etEditKudumiKgs.text.toString().trim().toDoubleOrNull() ?: 0.0) else 0.0
         val netKgs = if (isCoco) (grossKgs - keethuKgs - kudumiKgs).coerceAtLeast(0.0) else grossKgs
 
@@ -2213,8 +2357,8 @@ class PurchaseActivity : AppCompatActivity() {
 
     private fun confirmDeleteSavedPurchaseBill() {
         val pos = spSavedPurchases.selectedItemPosition
-        if (pos !in savedPurchases.indices) return
-        val target = savedPurchases[pos]
+        if (pos !in filteredSavedPurchases.indices) return
+        val target = filteredSavedPurchases[pos]
 
         AlertDialog.Builder(this)
             .setTitle("Delete Purchase Bill")
@@ -2223,6 +2367,16 @@ class PurchaseActivity : AppCompatActivity() {
                 db.collection("purchases").document(target.docId)
                     .delete()
                     .addOnSuccessListener {
+                        if (target.lotId.isNotEmpty()) {
+                            db.collection("stock_batches")
+                                .whereEqualTo("stockCode", target.lotId)
+                                .get()
+                                .addOnSuccessListener { stSnap ->
+                                    for (stDoc in stSnap.documents) {
+                                        stDoc.reference.delete()
+                                    }
+                                }
+                        }
                         Toast.makeText(this, "Deleted ${target.billNo}", Toast.LENGTH_SHORT).show()
                         loadSavedPurchasesForEdit()
                     }
