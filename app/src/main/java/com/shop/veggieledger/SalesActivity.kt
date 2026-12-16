@@ -61,19 +61,22 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llCashPersonBox: LinearLayout
     private lateinit var actvCashPersonName: AutoCompleteTextView
 
-    // Row 3: Stock ID (Hidden for COCONUT; Shown for Onion & others)
+    // Row 3: Stock Section (Full Card - hidden/shown cleanly)
+    private lateinit var cardStockSection: LinearLayout
     private lateinit var tvStockSectionTitle: TextView
     private lateinit var spStockBatch: Spinner
     private lateinit var tvStockInfoBanner: TextView
 
-    // Row 4A: Onion / Non-Coconut Side-by-Side (Bags | KGs | Rate | Amount)
+    // Row 4A: Onion / Non-Coconut Card (Entire card hides when COCONUT is selected)
+    private lateinit var cardOnionEntry: LinearLayout
     private lateinit var llOnionSideRow: LinearLayout
     private lateinit var etOnionBags: EditText
     private lateinit var etOnionKgs: EditText
     private lateinit var etOnionRate: EditText
     private lateinit var etOnionAmount: EditText
 
-    // Row 4B: Coconut Side-by-Side (KGs | Rate | Amount) + Coconut Type RadioGroup (Tamil UI -> English Save)
+    // Row 4B: Coconut Card (Entire card hides when Onion is selected)
+    private lateinit var cardCoconutEntry: LinearLayout
     private lateinit var llCoconutSideRow: LinearLayout
     private lateinit var etCocoKgs: EditText
     private lateinit var etCocoRate: EditText
@@ -84,13 +87,12 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var etRoundOff: EditText
     private lateinit var etItemTotalWithRoundOff: EditText
 
-    // Sales Summary
+    // Row 6: Left = Payment Mode | Right = Sales Summary
     private lateinit var tvSummaryItems: TextView
     private lateinit var tvSummaryQty: TextView
     private lateinit var tvSummaryRoundOff: TextView
     private lateinit var tvGrandTotal: TextView
 
-    // Payment Mode Below Sales Summary (Cash/GPay/Split Radio + Cash | GPay | Credit)
     private lateinit var llCashPaymentRadioRow: LinearLayout
     private lateinit var rgCashPayType: RadioGroup
     private lateinit var rbPayCash: RadioButton
@@ -101,7 +103,7 @@ class SalesActivity : AppCompatActivity() {
     private lateinit var llCreditBox: LinearLayout
     private lateinit var etCreditAmt: EditText
 
-    // Edit Bill Tab (Stock ID Descending + Saved Sale Record Descending + Delete Option)
+    // Edit Bill Tab
     private lateinit var spEditStockId: Spinner
     private lateinit var tvEditStockInfo: TextView
     private lateinit var spSavedSales: Spinner
@@ -177,12 +179,10 @@ class SalesActivity : AppCompatActivity() {
     private val customerPhoneMap = HashMap<String, String>()
     private val customerOutstandingMap = HashMap<String, Double>()
 
-    // Unique previously saved cashPersonName values (never added to customer ledger)
     private val uniqueCashPersonNames = ArrayList<String>()
 
     private val itemOptions = listOf("COCONUT", "Onion", "Tomato", "Potato")
 
-    // Tamil display -> English saved value
     private val coconutTypeMap = listOf(
         Pair("பிக்", "Big"),
         Pair("பொடி", "Podi"),
@@ -514,7 +514,7 @@ class SalesActivity : AppCompatActivity() {
             }
             addView(TextView(this@SalesActivity).apply {
                 text = labelText
-                textSize = 11f
+                textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(inkMuted)
                 setPadding(2, 0, 0, dp(3))
@@ -565,10 +565,10 @@ class SalesActivity : AppCompatActivity() {
                 bottomMargin = dp(9)
             }
             left.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(5)
+                marginEnd = dp(4)
             }
             right.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(5)
+                marginStart = dp(4)
             }
             addView(left)
             addView(right)
@@ -628,19 +628,11 @@ class SalesActivity : AppCompatActivity() {
                 finish()
             }
         })
-        topHeader.addView(TextView(this).apply {
-            text = "⋮"
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(36))
-        })
         rootContainer.addView(topHeader)
 
         val scroll = ScrollView(this).apply {
             clipToPadding = false
-            setPadding(dp(10), dp(10), dp(10), dp(14))
+            setPadding(dp(10), dp(10), dp(10), dp(24))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val pageBody = LinearLayout(this).apply {
@@ -878,11 +870,9 @@ class SalesActivity : AppCompatActivity() {
             )
         )
 
-        // 3. STOCK SECTION:
-        //    - COCONUT: No Stock ID selector; shows only Total Coconut Stock banner
-        //    - Onion / Others: Shows Stock ID selector + batch stock info
+        // 3. STOCK SECTION
         tvStockSectionTitle = TextView(this).apply {
-            text = "🏷️  Total Coconut Stock"
+            text = "🏷️  Total Coconut Stock Available"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(headerDarkBlue)
@@ -923,12 +913,12 @@ class SalesActivity : AppCompatActivity() {
         }
         stockFullBody.addView(spStockBatch)
         stockFullBody.addView(tvStockInfoBanner)
-        llNewBillView.addView(makeSectionCard("🏷️  Stock", stockFullBody, customHeaderTv = tvStockSectionTitle))
+        cardStockSection = makeSectionCard("🏷️  Stock", stockFullBody, customHeaderTv = tvStockSectionTitle)
+        llNewBillView.addView(cardStockSection)
 
-        // 4A. ONION / NON-COCONUT SIDE BY SIDE: BAGS | KGS | RATE | AMOUNT
+        // 4A. ONION / NON-COCONUT CARD (Entire Card hidden when COCONUT is selected)
         llOnionSideRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
         }
 
         val onionFieldsRow = LinearLayout(this).apply {
@@ -951,9 +941,12 @@ class SalesActivity : AppCompatActivity() {
         onionFieldsRow.addView(wrapLabeledCell("Amount", etOnionAmount, 1.15f))
 
         llOnionSideRow.addView(onionFieldsRow)
-        llNewBillView.addView(makeSectionCard("🧅  Onion / Bag Entry (Side by Side)", llOnionSideRow))
+        cardOnionEntry = makeSectionCard("🧅  Onion / Bag Entry (Side by Side)", llOnionSideRow).apply {
+            visibility = View.GONE
+        }
+        llNewBillView.addView(cardOnionEntry)
 
-        // 4B. COCONUT SIDE BY SIDE: KGS | RATE | AMOUNT + COCONUT TYPE RADIOBUTTONS (TAMIL -> ENGLISH)
+        // 4B. COCONUT ENTRY CARD (Entire Card hidden when Onion is selected)
         llCoconutSideRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -987,7 +980,8 @@ class SalesActivity : AppCompatActivity() {
         llCoconutSideRow.addView(cocoFieldsRow)
         llCoconutSideRow.addView(cocoTypeHeader)
         llCoconutSideRow.addView(rgScroll)
-        llNewBillView.addView(makeSectionCard("🥥  Coconut Entry (Side by Side)", llCoconutSideRow))
+        cardCoconutEntry = makeSectionCard("🥥  Coconut Entry (Side by Side)", llCoconutSideRow)
+        llNewBillView.addView(cardCoconutEntry)
 
         // 5. ROUND OFF + TOTAL AMOUNT
         val roundOffRow = LinearLayout(this).apply {
@@ -1019,104 +1013,10 @@ class SalesActivity : AppCompatActivity() {
         etOnionRate.addTextChangedListener(calcAllLineWatcher)
         etRoundOff.addTextChangedListener(calcAllLineWatcher)
 
-        // SALES SUMMARY CARD
-        val summaryCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 14, borderBlue, 1)
-            setPadding(0, 0, 0, dp(10))
-            elevation = dp(2).toFloat()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(9)
-            }
-        }
-        summaryCard.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(headerDarkBlue)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            addView(TextView(this@SalesActivity).apply {
-                text = "📊  Sales Summary"
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-            })
-        })
-
-        val sumSplit = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(4))
-        }
-        val leftSum = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f)
-        }
-        tvSummaryItems = TextView(this).apply {
-            text = "Item Selected   :  COCONUT"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(inkDark)
-            setPadding(0, dp(2), 0, dp(2))
-        }
-        tvSummaryQty = TextView(this).apply {
-            text = "Total Qty (Kgs) :  0.00 Kgs"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(inkDark)
-            setPadding(0, dp(2), 0, dp(2))
-        }
-        tvSummaryRoundOff = TextView(this).apply {
-            text = "Round Off Total :  ₹0.00"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(inkDark)
-            setPadding(0, dp(2), 0, dp(2))
-        }
-        leftSum.addView(tvSummaryItems)
-        leftSum.addView(tvSummaryQty)
-        leftSum.addView(tvSummaryRoundOff)
-
-        val splitDivider = View(this).apply {
-            setBackgroundColor(borderGray)
-            layoutParams = LinearLayout.LayoutParams(dp(1), dp(70)).apply {
-                marginStart = dp(8)
-                marginEnd = dp(8)
-            }
-        }
-
-        val rightTotalBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = roundBg(Color.parseColor("#DCFCE7"), 12, Color.parseColor("#86EFAC"), 1)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.95f)
-        }
-        rightTotalBox.addView(TextView(this).apply {
-            text = "Total Amount"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(inkDark)
-            gravity = Gravity.CENTER
-        })
-        tvGrandTotal = TextView(this).apply {
-            text = "₹0.00"
-            textSize = 21f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#14532D"))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, 0)
-        }
-        rightTotalBox.addView(tvGrandTotal)
-
-        sumSplit.addView(leftSum)
-        sumSplit.addView(splitDivider)
-        sumSplit.addView(rightTotalBox)
-        summaryCard.addView(sumSplit)
-        llNewBillView.addView(summaryCard)
-
-        // PAYMENT MODE BELOW SALES SUMMARY
+        // =========================================================================
+        // 6. SIDE-BY-SIDE BOTTOM GRID:
+        //    LEFT = PAYMENT MODE (Cash/GPay/Credit)  |  RIGHT = SALES SUMMARY
+        // =========================================================================
         val paymentSectionWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1127,39 +1027,39 @@ class SalesActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(6)
             }
         }
 
         rgCashPayType = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL
-            background = roundBg(fieldTint, 9, borderBlue, 1)
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = roundBg(fieldTint, 8, borderBlue, 1)
+            setPadding(dp(4), dp(3), dp(4), dp(3))
         }
 
         rbPayCash = RadioButton(this).apply {
             id = View.generateViewId()
             text = "Cash"
-            textSize = 12.5f
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(4), dp(4), dp(10), dp(4))
+            setPadding(dp(2), dp(2), dp(6), dp(2))
         }
         rbPayGpay = RadioButton(this).apply {
             id = View.generateViewId()
             text = "GPay"
-            textSize = 12.5f
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(4), dp(4), dp(10), dp(4))
+            setPadding(dp(2), dp(2), dp(6), dp(2))
         }
         rbPaySplit = RadioButton(this).apply {
             id = View.generateViewId()
-            text = "Split Payment"
-            textSize = 12.5f
+            text = "Split"
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(4), dp(4), dp(6), dp(4))
+            setPadding(dp(2), dp(2), dp(4), dp(2))
         }
 
         rgCashPayType.addView(rbPayCash)
@@ -1175,9 +1075,8 @@ class SalesActivity : AppCompatActivity() {
         llCashPaymentRadioRow.addView(rgCashPayType)
         paymentSectionWrapper.addView(llCashPaymentRadioRow)
 
-        val paymentBelowBody = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val paymentInputsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
 
         etCashAmt = makeCompactEdit("0.00", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, tinted = true).apply {
@@ -1190,16 +1089,112 @@ class SalesActivity : AppCompatActivity() {
             setText("0.00")
         }
 
-        val cashCell = wrapLabeledCell("Cash ₹", etCashAmt, 1f, endMarginDp = 4)
-        val gpayCell = wrapLabeledCell("GPay ₹", etGpayAmt, 1f, endMarginDp = 4)
-        llCreditBox = wrapLabeledCell("Credit ₹ (Auto)", etCreditAmt, 1f)
+        val cashGpayPair = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(5)
+            }
+            addView(wrapLabeledCell("Cash ₹", etCashAmt, 1f, endMarginDp = 3))
+            addView(wrapLabeledCell("GPay ₹", etGpayAmt, 1f, startMarginDp = 3))
+        }
+        paymentInputsCol.addView(cashGpayPair)
 
-        paymentBelowBody.addView(cashCell)
-        paymentBelowBody.addView(gpayCell)
-        paymentBelowBody.addView(llCreditBox)
-        paymentSectionWrapper.addView(paymentBelowBody)
+        llCreditBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(TextView(this@SalesActivity).apply {
+                text = "Credit ₹ (Auto)"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(inkMuted)
+                setPadding(2, 0, 0, dp(3))
+            })
+            etCreditAmt.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(etCreditAmt)
+        }
+        paymentInputsCol.addView(llCreditBox)
+        paymentSectionWrapper.addView(paymentInputsCol)
 
-        llNewBillView.addView(makeSectionCard("💳  Payment Mode", paymentSectionWrapper))
+        val leftPaymentCard = makeSectionCard("💳  Payment Mode", paymentSectionWrapper)
+
+        // RIGHT SIDE: SALES SUMMARY CARD
+        val rightSummaryCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundBg(cardWhite, 14, borderBlue, 1)
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            elevation = dp(2).toFloat()
+        }
+        rightSummaryCard.addView(TextView(this).apply {
+            text = "📊  Sales Summary"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(headerDarkBlue)
+            setPadding(2, 0, 0, dp(6))
+        })
+
+        tvSummaryItems = TextView(this).apply {
+            text = "Item : COCONUT"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(1), 0, dp(2))
+        }
+        tvSummaryQty = TextView(this).apply {
+            text = "Qty  : 0.00 Kgs"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(1), 0, dp(2))
+        }
+        tvSummaryRoundOff = TextView(this).apply {
+            text = "R.Off: ₹0.00"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            setPadding(0, dp(1), 0, dp(6))
+        }
+        rightSummaryCard.addView(tvSummaryItems)
+        rightSummaryCard.addView(tvSummaryQty)
+        rightSummaryCard.addView(tvSummaryRoundOff)
+
+        val rightTotalBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundBg(Color.parseColor("#DCFCE7"), 10, Color.parseColor("#86EFAC"), 1)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        rightTotalBox.addView(TextView(this).apply {
+            text = "Total Amount"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(inkDark)
+            gravity = Gravity.CENTER
+        })
+        tvGrandTotal = TextView(this).apply {
+            text = "₹0.00"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#14532D"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
+        }
+        rightTotalBox.addView(tvGrandTotal)
+        rightSummaryCard.addView(rightTotalBox)
+
+        llNewBillView.addView(twoSideBySide(leftPaymentCard, rightSummaryCard))
 
         val payWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -1464,7 +1459,6 @@ class SalesActivity : AppCompatActivity() {
         val roundVal = etRoundOff.text.toString().trim().toDoubleOrNull() ?: 0.0
         val finalAmt = (baseAmt + roundVal).coerceAtLeast(0.0)
 
-        // Allow Rate = 0 (only require KGs > 0 and Rate >= 0)
         if (kgs <= 0.0 || rate < 0.0) return null
 
         val selectedBatchId = if (isCoco) {
@@ -1528,17 +1522,17 @@ class SalesActivity : AppCompatActivity() {
         val roundVal = etRoundOff.text.toString().trim().toDoubleOrNull() ?: 0.0
         val totalAmt = currentBillTotal()
 
-        tvSummaryItems.text = "Item Selected   :  $itemName"
-        tvSummaryQty.text = "Total Qty (Kgs) :  ${fmtKgs(kgs)} Kgs"
-        tvSummaryRoundOff.text = "Round Off Total :  ₹${fmtPlain(roundVal)}"
+        tvSummaryItems.text = "Item : $itemName"
+        tvSummaryQty.text = "Qty  : ${fmtKgs(kgs)} Kgs"
+        tvSummaryRoundOff.text = "R.Off: ₹${fmtPlain(roundVal)}"
         tvGrandTotal.text = "₹${fmtMoney(totalAmt)}"
     }
 
     private fun updateItemModeRows() {
-        if (!::llCoconutSideRow.isInitialized || !::llOnionSideRow.isInitialized) return
+        if (!::cardCoconutEntry.isInitialized || !::cardOnionEntry.isInitialized) return
         if (isCoconutItem()) {
-            llCoconutSideRow.visibility = View.VISIBLE
-            llOnionSideRow.visibility = View.GONE
+            cardCoconutEntry.visibility = View.VISIBLE
+            cardOnionEntry.visibility = View.GONE
             etOnionBags.setText("0")
 
             if (::tvStockSectionTitle.isInitialized) {
@@ -1548,8 +1542,8 @@ class SalesActivity : AppCompatActivity() {
                 spStockBatch.visibility = View.GONE
             }
         } else {
-            llCoconutSideRow.visibility = View.GONE
-            llOnionSideRow.visibility = View.VISIBLE
+            cardCoconutEntry.visibility = View.GONE
+            cardOnionEntry.visibility = View.VISIBLE
 
             if (::tvStockSectionTitle.isInitialized) {
                 tvStockSectionTitle.text = "🏷️  Select Stock ID (Full Row)"
