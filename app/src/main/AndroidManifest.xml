@@ -91,6 +91,7 @@
         <activity
             android:name=".TransactionHistoryActivity"
             android:exported="false" />
+<activity android:name=".MonthlyReportActivity" android:exported="false" />
 
     </application>
 
