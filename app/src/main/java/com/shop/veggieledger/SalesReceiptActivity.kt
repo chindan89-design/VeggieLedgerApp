@@ -22,7 +22,6 @@ import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -33,12 +32,9 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import kotlin.math.abs
 
 class SalesReceiptActivity : AppCompatActivity() {
 
@@ -65,7 +61,6 @@ class SalesReceiptActivity : AppCompatActivity() {
     private lateinit var etRecDiscount: EditText
     private lateinit var tvRecTotalSettled: TextView
     private lateinit var spRecMode: Spinner
-    private lateinit var llBillWiseRows: LinearLayout
     private lateinit var etRecRemarks: EditText
 
     // Action Buttons
@@ -74,7 +69,6 @@ class SalesReceiptActivity : AppCompatActivity() {
 
     private val customerList = ArrayList<CustomerItem>()
     private val editFilterCustomerList = ArrayList<String>()
-    private val pendingBills = ArrayList<PendingBill>()
 
     private var selectedCustomerId: String = ""
     private var selectedCustomerName: String = ""
@@ -83,7 +77,6 @@ class SalesReceiptActivity : AppCompatActivity() {
     private var calculatedTotalOutstanding: Double = 0.0
     private var selectedDateStr: String = ""
     private var editFilterDateStr: String = ""
-    private var targetSpecificBillDocId: String = ""
 
     // Edit Mode State
     private var isEditMode: Boolean = false
@@ -91,7 +84,6 @@ class SalesReceiptActivity : AppCompatActivity() {
     private var oldReceiptCustomerId: String = ""
     private var oldReceiptAmount: Double = 0.0
     private var oldReceiptDiscount: Double = 0.0
-    private val oldAllocationsJson = JSONArray()
 
     private val modes = arrayListOf("Cash", "GPay / UPI", "Bank Transfer", "Cheque")
 
@@ -117,17 +109,6 @@ class SalesReceiptActivity : AppCompatActivity() {
         val phone: String,
         val balance: Double,
         val opBal: Double
-    )
-
-    data class PendingBill(
-        val docId: String,
-        val billNo: String,
-        val date: String,
-        val totalAmount: Double,
-        val alreadyPaid: Double,
-        val pendingAmount: Double,
-        val timestamp: Long,
-        var allocatedNow: Double = 0.0
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -177,15 +158,13 @@ class SalesReceiptActivity : AppCompatActivity() {
 
         fetchNextReceiptNo()
         loadCustomers()
-        refreshBillWiseGrid()
 
         etSearchCustomer.setOnClickListener { showCustomerSearchDialog() }
 
         val amountWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                allocateAmountToBills()
-                refreshBillWiseGrid()
+                updateTotalSettledDisplay()
             }
             override fun afterTextChanged(s: Editable?) {}
         }
@@ -429,7 +408,7 @@ class SalesReceiptActivity : AppCompatActivity() {
             }
         })
         tvRecHeader = TextView(this).apply {
-            text = "📊  SALES RECEIPT (BILL-WISE)"
+            text = "📊  SALES RECEIPT"
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(greenDark)
@@ -445,7 +424,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         })
         body.addView(bannerRow)
 
-        // 3. MODE TABS: [+ NEW RECEIPT] | [✎ EDIT / DEL RECEIPT]
+        // 3. MODE TABS: [⊕ NEW RECEIPT] | [✎ EDIT / DEL RECEIPT]
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -487,7 +466,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         modeRow.addView(btnModeEditRec)
         body.addView(modeRow)
 
-        // 4. EDIT / DELETE RECEIPT FILTER PANEL (Requires explicit SUBMIT click)
+        // 4. EDIT / DELETE RECEIPT FILTER PANEL
         layoutEditRecPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -762,85 +741,7 @@ class SalesReceiptActivity : AppCompatActivity() {
 
         body.addView(twoCardRow(settledCard, payModeCard))
 
-        // 10. BILL-WISE PENDING DETAILS TABLE CARD
-        val billCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 14, greenSoftBorder, 1)
-            elevation = dp(2).toFloat()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(9)
-            }
-        }
-
-        val billTopBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(greenDark, greenPrimary)
-            ).apply {
-                cornerRadii = floatArrayOf(
-                    dp(14).toFloat(), dp(14).toFloat(),
-                    dp(14).toFloat(), dp(14).toFloat(),
-                    0f, 0f, 0f, 0f
-                )
-            }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }
-        billTopBanner.addView(TextView(this).apply {
-            text = "📄  BILL-WISE PENDING DETAILS (Tap a bill to pay it directly)"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        billCard.addView(billTopBanner)
-
-        val hScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = true
-        }
-        val tableContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(greenPrimary)
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-        }
-        val colDefs = listOf(
-            Pair("Bill No", 78),
-            Pair("Date", 88),
-            Pair("Bill Amt", 82),
-            Pair("Pending", 82),
-            Pair("This Rec+Disc", 98),
-            Pair("New Bal", 82)
-        )
-        for ((title, wDp) in colDefs) {
-            headerRow.addView(TextView(this).apply {
-                text = title
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = if (title == "Bill No" || title == "Date") Gravity.START else Gravity.END
-                setPadding(dp(4), 0, dp(4), 0)
-                layoutParams = LinearLayout.LayoutParams(dp(wDp), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-        }
-        tableContainer.addView(headerRow)
-
-        llBillWiseRows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        tableContainer.addView(llBillWiseRows)
-
-        hScroll.addView(tableContainer)
-        billCard.addView(hScroll)
-        body.addView(billCard)
-
-        // 11. REMARKS / NOTES CARD
+        // 10. REMARKS / NOTES CARD
         etRecRemarks = EditText(this).apply {
             hint = "Optional note..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -866,7 +767,7 @@ class SalesReceiptActivity : AppCompatActivity() {
             }
         )
 
-        // 12. PILL ACTION BUTTONS
+        // 11. PILL ACTION BUTTONS
         btnSaveReceipt = Button(this).apply {
             text = "💾   SUBMIT & SAVE RECEIPT"
             textSize = 14.5f
@@ -906,7 +807,6 @@ class SalesReceiptActivity : AppCompatActivity() {
                     Toast.makeText(this@SalesReceiptActivity, "Enter valid Receipt Amount or Discount", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                allocateAmountToBills()
                 val bmp = generateReceiptJpgBitmap()
                 val recNo = etRecNo.text.toString().trim().ifEmpty { "REC" }
                 shareBitmapJpgToWhatsapp(bmp, recNo, selectedCustomerPhone)
@@ -915,6 +815,12 @@ class SalesReceiptActivity : AppCompatActivity() {
         body.addView(btnSendWhatsappReceipt)
 
         setContentView(outerRoot)
+    }
+
+    private fun updateTotalSettledDisplay() {
+        val amt = etRecAmount.text.toString().toDoubleOrNull() ?: 0.0
+        val disc = etRecDiscount.text.toString().toDoubleOrNull() ?: 0.0
+        tvRecTotalSettled.text = String.format(Locale.US, "Total Settled:\nRs. %.2f", amt + disc)
     }
 
     private fun handleSaveOrUpdateReceipt() {
@@ -939,24 +845,9 @@ class SalesReceiptActivity : AppCompatActivity() {
         }
 
         btnSaveReceipt.isEnabled = false
-        allocateAmountToBills()
-
         val receiptBitmap = generateReceiptJpgBitmap()
         val targetCustName = selectedCustomerName
         val targetPhone = selectedCustomerPhone
-
-        val allocationsForDb = ArrayList<Any>()
-        for (b in pendingBills) {
-            if (b.allocatedNow > 0.0) {
-                val allocMap = HashMap<String, Any>()
-                allocMap["billDocId"] = b.docId
-                allocMap["billNo"] = b.billNo
-                allocMap["billDate"] = b.date
-                allocMap["allocatedAmount"] = b.allocatedNow
-                allocMap["remainingBalance"] = (b.pendingAmount - b.allocatedNow).coerceAtLeast(0.0)
-                allocationsForDb.add(allocMap)
-            }
-        }
 
         if (isEditMode && editingReceiptDocId.isNotEmpty()) {
             val updateData = hashMapOf<String, Any>(
@@ -969,12 +860,11 @@ class SalesReceiptActivity : AppCompatActivity() {
                 "totalSettled" to totalSettled,
                 "payMode" to mode,
                 "paymentMode" to mode,
-                "remarks" to remarks,
-                "billAllocations" to allocationsForDb
+                "remarks" to remarks
             )
             db.collection("receipts").document(editingReceiptDocId).update(updateData)
                 .addOnSuccessListener {
-                    applyReceiptBillUpdates(totalSettled, recNo, targetCustName, targetPhone, receiptBitmap)
+                    updateCustomerBalanceAfterSave(totalSettled, recNo, targetCustName, targetPhone, receiptBitmap)
                 }
                 .addOnFailureListener {
                     btnSaveReceipt.isEnabled = true
@@ -994,13 +884,12 @@ class SalesReceiptActivity : AppCompatActivity() {
                 "payMode" to mode,
                 "paymentMode" to mode,
                 "remarks" to remarks,
-                "billAllocations" to allocationsForDb,
                 "timestamp" to System.currentTimeMillis()
             )
 
             db.collection("receipts").document(recId).set(recData)
                 .addOnSuccessListener {
-                    applyReceiptBillUpdates(totalSettled, recNo, targetCustName, targetPhone, receiptBitmap)
+                    updateCustomerBalanceAfterSave(totalSettled, recNo, targetCustName, targetPhone, receiptBitmap)
                 }
                 .addOnFailureListener {
                     btnSaveReceipt.isEnabled = true
@@ -1009,16 +898,33 @@ class SalesReceiptActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateCustomerBalanceAfterSave(
+        totalSettled: Double,
+        recNo: String,
+        targetCustName: String,
+        targetPhone: String,
+        receiptBitmap: Bitmap
+    ) {
+        val oldTotal = if (isEditMode) (oldReceiptAmount + oldReceiptDiscount) else 0.0
+        val diff = totalSettled - oldTotal
+        val updatedBalance = (calculatedTotalOutstanding - diff).coerceAtLeast(0.0)
+
+        db.collection("customers").document(selectedCustomerId)
+            .set(mapOf("currentBalance" to updatedBalance), SetOptions.merge())
+            .addOnCompleteListener {
+                val msg = if (isEditMode) "Receipt Updated Successfully!" else "Receipt Saved Successfully!"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                editingReceiptDocId = ""
+                resetForm()
+                if (isEditMode) loadReceiptsForEditFilter()
+                promptWhatsappJpgAfterSave(recNo, targetCustName, targetPhone, receiptBitmap)
+            }
+    }
+
     private fun generateReceiptJpgBitmap(): Bitmap {
         val width = 576
         val pad = 18f
-
-        val settledBills = pendingBills.filter { it.allocatedNow > 0.005 }
-        val rowCount = settledBills.size.coerceAtLeast(1)
-
-        val minPortraitHeight = 840
-        val estimatedHeight = 560 + (rowCount * 38)
-        val height = maxOf(minPortraitHeight, estimatedHeight)
+        val height = 740
 
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -1111,51 +1017,18 @@ class SalesReceiptActivity : AppCompatActivity() {
         canvas.drawLine(pad + 60f, y + 5f, 345f, y + 5f, pSolid)
         canvas.drawLine(width - 145f, y + 5f, width - pad, y + 5f, pSolid)
 
-        y += 24f
+        y += 26f
         val recNo = etRecNo.text.toString().trim()
         val payMode = spRecMode.selectedItem?.toString() ?: "Cash"
         canvas.drawText("Receipt No : $recNo", pad, y, pBodyReg)
         canvas.drawText("Mode : $payMode", width - pad, y, pBodyRightBold)
 
-        y += 14f
-        canvas.drawLine(pad, y, width - pad, y, pDash)
-
-        y += 26f
-        val colBillX = pad
-        val colDateX = 290f
-        val colPendX = 430f
-        val colPaidX = width - pad
-
-        canvas.drawText("Bill / Ref", colBillX, y, pBodyBold)
-        canvas.drawText("Date", colDateX, y, pBodyRightBold)
-        canvas.drawText("Due", colPendX, y, pBodyRightBold)
-        canvas.drawText("Settled", colPaidX, y, pBodyRightBold)
-
-        y += 12f
+        y += 16f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
         val receivedAmt = etRecAmount.text.toString().toDoubleOrNull() ?: 0.0
         val discountAmt = etRecDiscount.text.toString().toDoubleOrNull() ?: 0.0
         val totalSettled = receivedAmt + discountAmt
-
-        if (settledBills.isNotEmpty()) {
-            for (b in settledBills) {
-                y += 30f
-                canvas.drawText(b.billNo.take(14), colBillX, y, pBodyReg)
-                canvas.drawText(b.date, colDateX, y, pBodyRightReg)
-                canvas.drawText(String.format(Locale.getDefault(), "%.2f", b.pendingAmount), colPendX, y, pBodyRightReg)
-                canvas.drawText(String.format(Locale.getDefault(), "%.2f", b.allocatedNow), colPaidX, y, pBodyRightReg)
-            }
-        } else {
-            y += 30f
-            canvas.drawText("On-Account Receipt", colBillX, y, pBodyReg)
-            canvas.drawText(selectedDateStr, colDateX, y, pBodyRightReg)
-            canvas.drawText(String.format(Locale.getDefault(), "%.2f", calculatedTotalOutstanding), colPendX, y, pBodyRightReg)
-            canvas.drawText(String.format(Locale.getDefault(), "%.2f", totalSettled), colPaidX, y, pBodyRightReg)
-        }
-
-        y += 24f
-        canvas.drawLine(pad, y, width - pad, y, pDash)
 
         val opBal = calculatedTotalOutstanding
         val closingBal = (opBal - totalSettled).coerceAtLeast(0.0)
@@ -1177,36 +1050,42 @@ class SalesReceiptActivity : AppCompatActivity() {
             textAlign = Paint.Align.RIGHT
         }
 
-        y += 28f
+        y += 32f
         canvas.drawText("Op. Bal", labelX, y, pLabelBold)
         canvas.drawText(":", colonX, y, pLabelBold)
         canvas.drawText(String.format(Locale.getDefault(), "Rs. %,.2f", opBal), valX, y, pBodyRightBold)
 
-        y += 14f
+        y += 16f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
-        y += 28f
+        y += 30f
         canvas.drawText("Received Amount", labelX, y, pLabelReg)
         canvas.drawText(":", colonX, y, pLabelReg)
         canvas.drawText(String.format(Locale.getDefault(), "Rs. %,.2f", receivedAmt), valX, y, pBodyRightReg)
 
-        y += 26f
+        y += 28f
         canvas.drawText("Discount", labelX, y, pLabelReg)
         canvas.drawText(":", colonX, y, pLabelReg)
         canvas.drawText(String.format(Locale.getDefault(), "Rs. %,.2f", discountAmt), valX, y, pBodyRightReg)
 
-        y += 10f
+        y += 12f
         canvas.drawLine(pad, y, width - pad, y, pSolid)
 
-        y += 28f
+        y += 30f
         canvas.drawText("Closing Bal", labelX, y, pLabelBold)
         canvas.drawText(":", colonX, y, pLabelBold)
         canvas.drawText(String.format(Locale.getDefault(), "Rs. %,.2f", closingBal), valX, y, pBodyRightBold)
 
-        y += 14f
+        val remarks = etRecRemarks.text.toString().trim()
+        if (remarks.isNotEmpty()) {
+            y += 28f
+            canvas.drawText("Note: $remarks".take(45), pad, y, pBodyReg)
+        }
+
+        y += 16f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
-        y += 32f
+        y += 34f
         val pGpay = Paint().apply {
             color = Color.BLACK
             textSize = 20.5f
@@ -1243,7 +1122,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         y += 26f
         canvas.drawText("Visit Again...", cx, y, pVisit)
 
-        val finalHeight = (y + 30f).toInt().coerceAtLeast(820).coerceAtMost(height)
+        val finalHeight = (y + 30f).toInt().coerceAtMost(height)
         return Bitmap.createBitmap(bmp, 0, 0, width, finalHeight)
     }
 
@@ -1324,50 +1203,9 @@ class SalesReceiptActivity : AppCompatActivity() {
         }
     }
 
-    private fun clearJsonArray(arr: JSONArray) {
-        while (arr.length() > 0) arr.remove(0)
-    }
-
-    private fun applyReceiptBillUpdates(
-        totalSettled: Double,
-        recNo: String,
-        targetCustName: String,
-        targetPhone: String,
-        receiptBitmap: Bitmap
-    ) {
-        for (b in pendingBills) {
-            if (b.allocatedNow > 0.0) {
-                val newPaid = b.alreadyPaid + b.allocatedNow
-                val newBal = (b.totalAmount - newPaid).coerceAtLeast(0.0)
-                val status = if (newBal <= 0.01) "Paid" else "Partial"
-                db.collection("sales").document(b.docId).update(
-                    mapOf(
-                        "paidAmount" to newPaid,
-                        "balanceAmount" to newBal,
-                        "paymentStatus" to status
-                    )
-                )
-            }
-        }
-
-        val updatedBalance = (calculatedTotalOutstanding - totalSettled).coerceAtLeast(0.0)
-        db.collection("customers").document(selectedCustomerId)
-            .set(mapOf("currentBalance" to updatedBalance), SetOptions.merge())
-            .addOnCompleteListener {
-                val msg = if (isEditMode) "Receipt Updated Successfully!" else "Receipt Saved & Bill-wise Adjusted!"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                editingReceiptDocId = ""
-                clearJsonArray(oldAllocationsJson)
-                resetForm()
-                if (isEditMode) loadReceiptsForEditFilter()
-                promptWhatsappJpgAfterSave(recNo, targetCustName, targetPhone, receiptBitmap)
-            }
-    }
-
     private fun switchToNewMode() {
         isEditMode = false
         editingReceiptDocId = ""
-        clearJsonArray(oldAllocationsJson)
         layoutEditRecPanel.visibility = View.GONE
 
         btnModeNewRec.background = pillGradientBg(greenDark, greenPrimary, 12)
@@ -1376,7 +1214,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         btnModeEditRec.background = roundBg(cardWhite, 12, greenPrimary, 1)
         btnModeEditRec.setTextColor(greenDark)
 
-        tvRecHeader.text = "📊  SALES RECEIPT (BILL-WISE)"
+        tvRecHeader.text = "📊  SALES RECEIPT"
         btnSaveReceipt.text = "💾   SUBMIT & SAVE RECEIPT"
         btnSaveReceipt.background = pillGradientBg(greenDark, greenPrimary, 26)
         resetForm()
@@ -1385,7 +1223,6 @@ class SalesReceiptActivity : AppCompatActivity() {
     private fun switchToEditMode() {
         isEditMode = true
         editingReceiptDocId = ""
-        clearJsonArray(oldAllocationsJson)
         layoutEditRecPanel.visibility = View.VISIBLE
         llMatchingRecList.removeAllViews()
 
@@ -1396,7 +1233,7 @@ class SalesReceiptActivity : AppCompatActivity() {
         btnModeNewRec.setTextColor(greenDark)
 
         tvRecHeader.text = "✎  EDIT / DELETE SALES RECEIPT"
-        btnSaveReceipt.text = "✓   UPDATE RECEIPT & BILLS"
+        btnSaveReceipt.text = "✓   UPDATE RECEIPT"
         btnSaveReceipt.background = pillGradientBg(orangeEdit, Color.parseColor("#EA580C"), 26)
         resetForm()
     }
@@ -1520,7 +1357,7 @@ class SalesReceiptActivity : AppCompatActivity() {
     private fun confirmAndDeleteReceipt(docId: String, rNo: String, data: Map<String, Any>) {
         AlertDialog.Builder(this)
             .setTitle("Delete Receipt")
-            .setMessage("Are you sure you want to delete $rNo? Bill balances and Customer outstanding will be restored.")
+            .setMessage("Are you sure you want to delete $rNo? Customer outstanding balance will be restored.")
             .setPositiveButton("DELETE") { _, _ ->
                 deleteReceiptAndRestore(docId, data)
             }
@@ -1533,39 +1370,9 @@ class SalesReceiptActivity : AppCompatActivity() {
         val amt = (data["amount"] as? Number)?.toDouble() ?: 0.0
         val disc = (data["discount"] as? Number)?.toDouble() ?: 0.0
         val totalRev = amt + disc
-        val rawAllocs = data["billAllocations"] as? List<*>
 
         db.collection("receipts").document(docId).delete()
             .addOnSuccessListener {
-                if (rawAllocs != null) {
-                    for (entry in rawAllocs) {
-                        val map = entry as? Map<*, *> ?: continue
-                        val bDocId = map["billDocId"]?.toString() ?: ""
-                        val allocAmt = (map["allocatedAmount"] as? Number)?.toDouble() ?: 0.0
-                        if (bDocId.isNotEmpty() && allocAmt > 0.0) {
-                            val saleRef = db.collection("sales").document(bDocId)
-                            db.runTransaction { tr ->
-                                val snap = tr.get(saleRef)
-                                if (snap.exists()) {
-                                    val total = snap.getDouble("grandTotal") ?: snap.getDouble("amount") ?: 0.0
-                                    val currPaid = snap.getDouble("paidAmount") ?: 0.0
-                                    val restoredPaid = (currPaid - allocAmt).coerceAtLeast(0.0)
-                                    val restoredBal = (total - restoredPaid).coerceAtLeast(0.0)
-                                    val status = if (restoredPaid <= 0.01) "Unpaid" else "Partial"
-                                    tr.update(
-                                        saleRef,
-                                        mapOf(
-                                            "paidAmount" to restoredPaid,
-                                            "balanceAmount" to restoredBal,
-                                            "paymentStatus" to status
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (custId.isNotEmpty()) {
                     val custRef = db.collection("customers").document(custId)
                     db.runTransaction { tr ->
@@ -1581,7 +1388,7 @@ class SalesReceiptActivity : AppCompatActivity() {
                     editingReceiptDocId = ""
                     resetForm()
                 }
-                Toast.makeText(this, "Receipt Deleted & Balances Restored!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Receipt Deleted & Balance Restored!", Toast.LENGTH_SHORT).show()
                 loadReceiptsForEditFilter()
             }
             .addOnFailureListener {
@@ -1604,7 +1411,6 @@ class SalesReceiptActivity : AppCompatActivity() {
         selectedDateStr = rDate
         selectedCustomerId = oldReceiptCustomerId
         selectedCustomerName = cName
-        targetSpecificBillDocId = ""
 
         val foundCust = customerList.find { it.id == oldReceiptCustomerId || it.name.equals(cName, ignoreCase = true) }
         selectedCustomerOpBal = foundCust?.opBal ?: 0.0
@@ -1618,40 +1424,10 @@ class SalesReceiptActivity : AppCompatActivity() {
         val modeIdx = modes.indexOfFirst { it.equals(pMode, ignoreCase = true) }
         if (modeIdx >= 0) spRecMode.setSelection(modeIdx)
 
-        clearJsonArray(oldAllocationsJson)
-        val rawAllocs = data["billAllocations"] as? List<*>
-        if (rawAllocs != null) {
-            for (entry in rawAllocs) {
-                val map = entry as? Map<*, *> ?: continue
-                val obj = JSONObject()
-                obj.put("billDocId", map["billDocId"]?.toString() ?: "")
-                obj.put("allocatedAmount", (map["allocatedAmount"] as? Number)?.toDouble() ?: 0.0)
-                oldAllocationsJson.put(obj)
-            }
-        }
-
-        for (i in 0 until oldAllocationsJson.length()) {
-            val obj = oldAllocationsJson.getJSONObject(i)
-            val bDocId = obj.optString("billDocId", "")
-            val prevAlloc = obj.optDouble("allocatedAmount", 0.0)
-            if (bDocId.isNotEmpty() && prevAlloc > 0.0) {
-                val saleRef = db.collection("sales").document(bDocId)
-                db.runTransaction { tr ->
-                    val snap = tr.get(saleRef)
-                    if (snap.exists()) {
-                        val total = snap.getDouble("grandTotal") ?: snap.getDouble("amount") ?: 0.0
-                        val currPaid = snap.getDouble("paidAmount") ?: 0.0
-                        val revPaid = (currPaid - prevAlloc).coerceAtLeast(0.0)
-                        val revBal = (total - revPaid).coerceAtLeast(0.0)
-                        tr.update(saleRef, mapOf("paidAmount" to revPaid, "balanceAmount" to revBal))
-                    }
-                }
-            }
-        }
-
         etRecAmount.setText(String.format(Locale.US, "%.2f", oldReceiptAmount))
         etRecDiscount.setText(if (oldReceiptDiscount > 0.0) String.format(Locale.US, "%.2f", oldReceiptDiscount) else "")
-        loadPendingBillsForCustomer(selectedCustomerId, selectedCustomerName, selectedCustomerOpBal)
+        updateTotalSettledDisplay()
+        loadCustomerTotalOutstanding(selectedCustomerId, selectedCustomerName, selectedCustomerOpBal)
         Toast.makeText(this, "Loaded $rNo for editing", Toast.LENGTH_SHORT).show()
     }
 
@@ -1715,24 +1491,19 @@ class SalesReceiptActivity : AppCompatActivity() {
             selectedCustomerName = chosen.name
             selectedCustomerPhone = chosen.phone
             selectedCustomerOpBal = chosen.opBal
-            targetSpecificBillDocId = ""
             etSearchCustomer.setText(chosen.name)
             tvCustOutstanding.text = "Calculating Outstanding..."
-            loadPendingBillsForCustomer(chosen.id, chosen.name, chosen.opBal)
+            loadCustomerTotalOutstanding(chosen.id, chosen.name, chosen.opBal)
             dialog.dismiss()
         }
 
         dialog.show()
     }
 
-    private fun loadPendingBillsForCustomer(custId: String, custName: String, opBal: Double) {
-        pendingBills.clear()
-        refreshBillWiseGrid()
-
+    private fun loadCustomerTotalOutstanding(custId: String, custName: String, opBal: Double) {
         db.collection("sales")
             .get()
             .addOnSuccessListener { snap ->
-                pendingBills.clear()
                 var totalBillsPending = 0.0
 
                 for (doc in snap) {
@@ -1763,17 +1534,6 @@ class SalesReceiptActivity : AppCompatActivity() {
 
                     if (bal > 0.01) {
                         totalBillsPending += bal
-                        pendingBills.add(
-                            PendingBill(
-                                docId = doc.id,
-                                billNo = doc.getString("billNo") ?: doc.id,
-                                date = doc.getString("date") ?: "-",
-                                totalAmount = billCreditPortion,
-                                alreadyPaid = paid,
-                                pendingAmount = bal,
-                                timestamp = doc.getLong("timestamp") ?: doc.getLong("createdAt") ?: 0L
-                            )
-                        )
                     }
                 }
 
@@ -1784,131 +1544,7 @@ class SalesReceiptActivity : AppCompatActivity() {
                     db.collection("customers").document(custId)
                         .set(mapOf("currentBalance" to calculatedTotalOutstanding), SetOptions.merge())
                 }
-
-                pendingBills.sortBy { it.timestamp }
-                allocateAmountToBills()
-                refreshBillWiseGrid()
             }
-    }
-
-    private fun allocateAmountToBills() {
-        val amt = etRecAmount.text.toString().toDoubleOrNull() ?: 0.0
-        val disc = etRecDiscount.text.toString().toDoubleOrNull() ?: 0.0
-        var remaining = amt + disc
-
-        tvRecTotalSettled.text = String.format(Locale.US, "Total Settled:\nRs. %.2f", remaining)
-
-        for (b in pendingBills) b.allocatedNow = 0.0
-
-        if (targetSpecificBillDocId.isNotEmpty()) {
-            val target = pendingBills.find { it.docId == targetSpecificBillDocId }
-            if (target != null && remaining > 0.0) {
-                val alloc = minOf(remaining, target.pendingAmount)
-                target.allocatedNow = alloc
-                remaining -= alloc
-            }
-        }
-
-        for (b in pendingBills) {
-            if (remaining <= 0.0) break
-            if (b.docId == targetSpecificBillDocId) continue
-            val alloc = minOf(remaining, b.pendingAmount)
-            b.allocatedNow = alloc
-            remaining -= alloc
-        }
-    }
-
-    private fun makeTableCell(
-        textStr: String,
-        widthDp: Int,
-        alignRight: Boolean = false,
-        bold: Boolean = false,
-        colorInt: Int = inkDark
-    ): TextView {
-        return TextView(this).apply {
-            text = textStr
-            setTextColor(colorInt)
-            textSize = 12f
-            setPadding(dp(6), dp(10), dp(6), dp(10))
-            gravity = (if (alignRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
-            if (bold) setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(dp(widthDp), LinearLayout.LayoutParams.WRAP_CONTENT)
-        }
-    }
-
-    private fun refreshBillWiseGrid() {
-        llBillWiseRows.removeAllViews()
-
-        if (pendingBills.isEmpty()) {
-            val emptyRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(cardWhite)
-                setPadding(dp(12), dp(14), dp(12), dp(14))
-            }
-            emptyRow.addView(TextView(this).apply {
-                text = "ℹ️"
-                textSize = 15f
-                setPadding(0, 0, dp(8), 0)
-            })
-            emptyRow.addView(TextView(this).apply {
-                text = if (selectedCustomerId.isEmpty()) {
-                    "Select a customer to view bill-wise pending details."
-                } else {
-                    "No pending credit bills found."
-                }
-                setTextColor(inkMuted)
-                textSize = 12.5f
-                setTypeface(null, Typeface.BOLD)
-            })
-            llBillWiseRows.addView(emptyRow)
-            return
-        }
-
-        for (idx in pendingBills.indices) {
-            val b = pendingBills[idx]
-            val newBal = (b.pendingAmount - b.allocatedNow).coerceAtLeast(0.0)
-            val isTargeted = (b.docId == targetSpecificBillDocId)
-
-            val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(
-                    when {
-                        isTargeted -> Color.parseColor("#FEF08A")
-                        idx % 2 == 0 -> cardWhite
-                        else -> Color.parseColor("#F0FDF4")
-                    }
-                )
-            }
-
-            rowLayout.addView(makeTableCell(b.billNo, 78, bold = true, colorInt = inkDark))
-            rowLayout.addView(makeTableCell(b.date, 88, colorInt = inkDark))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.totalAmount), 82, alignRight = true))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.pendingAmount), 82, alignRight = true, bold = true, colorInt = Color.parseColor("#C2410C")))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.allocatedNow), 98, alignRight = true, bold = true, colorInt = greenDark))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", newBal), 82, alignRight = true, bold = true, colorInt = Color.parseColor("#1D4ED8")))
-
-            rowLayout.setOnClickListener {
-                targetSpecificBillDocId = b.docId
-                val currDisc = etRecDiscount.text.toString().toDoubleOrNull() ?: 0.0
-                val netToPay = (b.pendingAmount - currDisc).coerceAtLeast(0.0)
-                etRecAmount.setText(String.format(Locale.US, "%.2f", netToPay))
-                Toast.makeText(
-                    this,
-                    String.format(Locale.US, "Selected %s (Rs. %.2f)", b.billNo, b.pendingAmount),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-
-            llBillWiseRows.addView(rowLayout)
-            llBillWiseRows.addView(View(this).apply {
-                setBackgroundColor(borderGray)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(1)
-                )
-            })
-        }
     }
 
     private fun fetchNextReceiptNo() {
@@ -1954,9 +1590,9 @@ class SalesReceiptActivity : AppCompatActivity() {
         selectedCustomerPhone = ""
         selectedCustomerOpBal = 0.0
         calculatedTotalOutstanding = 0.0
-        targetSpecificBillDocId = ""
-        pendingBills.clear()
-        refreshBillWiseGrid()
+        oldReceiptCustomerId = ""
+        oldReceiptAmount = 0.0
+        oldReceiptDiscount = 0.0
 
         etSearchCustomer.setText("")
         tvCustOutstanding.text = "Total Outstanding Balance:  Rs. 0.00"
