@@ -1006,7 +1006,7 @@ class SalesActivity : AppCompatActivity() {
 
         // -----------------------------------------------------------
         // ROW 7 (2 COLUMNS TABLE LAYOUT):
-        //   LEFT = PAYMENT MODE  |  RIGHT = SALES SUMMARY
+        //   LEFT = VERTICAL PAYMENT MODE  |  RIGHT = SALES SUMMARY
         // -----------------------------------------------------------
         val row7Table = TableLayout(this).apply {
             isStretchAllColumns = true
@@ -1035,34 +1035,35 @@ class SalesActivity : AppCompatActivity() {
                 bottomMargin = dp(4)
             }
         }
+        // வெர்டிகல் RadioGroup: Cash / GPay / Split
         rgCashPayType = RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL
-            background = roundBg(fieldTint, 7, borderBlue, 1)
-            setPadding(dp(3), dp(1), dp(3), dp(1))
+            orientation = RadioGroup.VERTICAL
+            background = roundBg(fieldTint, 8, borderBlue, 1)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         rbPayCash = RadioButton(this).apply {
             id = View.generateViewId()
             text = "Cash"
-            textSize = 12f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(1), dp(1), dp(4), dp(1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         rbPayGpay = RadioButton(this).apply {
             id = View.generateViewId()
             text = "GPay"
-            textSize = 12f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(1), dp(1), dp(4), dp(1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         rbPaySplit = RadioButton(this).apply {
             id = View.generateViewId()
             text = "Split"
-            textSize = 12f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(inkDark)
-            setPadding(dp(1), dp(1), dp(2), dp(1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         rgCashPayType.addView(rbPayCash)
         rgCashPayType.addView(rbPayGpay)
@@ -1097,6 +1098,7 @@ class SalesActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
+                topMargin = dp(4)
                 bottomMargin = dp(4)
             }
             addView(labeledBox("Cash ₹", etCashAmt, 1f, endMarginDp = 3))
