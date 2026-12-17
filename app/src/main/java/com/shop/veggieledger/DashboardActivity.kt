@@ -342,7 +342,8 @@ class DashboardActivity : AppCompatActivity() {
         val otherReports = listOf(
             MenuItem("COCONUT DAY BOOK", "🥥", CoconutDayBookActivity::class.java),
             MenuItem("PROFIT AND LOSS", "📈", ProfitLossActivity::class.java),
-            MenuItem("DAYBOOK REPORTS", "📋", DailyClosingActivity::class.java)
+            MenuItem("DAYBOOK REPORTS", "📋", DailyClosingActivity::class.java),
+            MenuItem("MONTHLY REPORT", "🗓️", ReportsHubActivity::class.java, "MONTHLY_REPORT")
         )
         addSubReportGroup(reportSectionBody, "OTHER REPORT", "📊", violet, violetSoft, otherReports)
 
