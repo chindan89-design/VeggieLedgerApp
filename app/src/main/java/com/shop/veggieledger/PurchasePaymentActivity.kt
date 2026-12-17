@@ -23,7 +23,6 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -34,8 +33,6 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -64,7 +61,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
     private lateinit var etPayDiscount: EditText
     private lateinit var tvPayTotalSettled: TextView
     private lateinit var spPayMode: Spinner
-    private lateinit var llBillWiseRows: LinearLayout
     private lateinit var etPayRemarks: EditText
 
     // Action Buttons
@@ -73,7 +69,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
 
     private val supplierList = ArrayList<SupplierItem>()
     private val editFilterSupplierList = ArrayList<String>()
-    private val pendingBills = ArrayList<PendingPurBill>()
 
     private var selectedSupplierId: String = ""
     private var selectedSupplierName: String = ""
@@ -82,7 +77,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
     private var calculatedTotalPayable: Double = 0.0
     private var selectedDateStr: String = ""
     private var editFilterDateStr: String = ""
-    private var targetSpecificBillDocId: String = ""
 
     // Edit Mode State
     private var isEditMode: Boolean = false
@@ -90,14 +84,12 @@ class PurchasePaymentActivity : AppCompatActivity() {
     private var oldPaymentSupplierId: String = ""
     private var oldPaymentAmount: Double = 0.0
     private var oldPaymentDiscount: Double = 0.0
-    private val oldAllocationsJson = JSONArray()
 
     private val modes = arrayListOf("Cash", "GPay / UPI", "Bank Transfer", "Cheque")
 
-    // Theme Colors matching the sleek Card UI (Royal Blue accent for Purchase Payment)
+    // Theme Colors
     private val blueDark = Color.parseColor("#1E3A8A")
     private val bluePrimary = Color.parseColor("#1D4ED8")
-    private val blueBright = Color.parseColor("#2563EB")
     private val bluePillBg = Color.parseColor("#DBEAFE")
     private val blueSoftBorder = Color.parseColor("#93C5FD")
     private val yellowBannerBg = Color.parseColor("#FEF9C3")
@@ -117,18 +109,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
         val phone: String,
         val balance: Double,
         val opBal: Double
-    )
-
-    data class PendingPurBill(
-        val docId: String,
-        val billNo: String,
-        val lotId: String,
-        val date: String,
-        val totalAmount: Double,
-        val alreadyPaid: Double,
-        val pendingAmount: Double,
-        val timestamp: Long,
-        var allocatedNow: Double = 0.0
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -186,15 +166,13 @@ class PurchasePaymentActivity : AppCompatActivity() {
 
         fetchNextPaymentNo()
         loadSuppliers()
-        refreshBillWiseGrid()
 
         etSearchSupplier.setOnClickListener { showSupplierSearchDialog() }
 
         val amountWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                allocateAmountToBills()
-                refreshBillWiseGrid()
+                updateTotalSettledDisplay()
             }
             override fun afterTextChanged(s: Editable?) {}
         }
@@ -420,7 +398,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
         scroll.addView(body)
         outerRoot.addView(scroll)
 
-        // 2. SECTION PILL BANNER: 📊 PURCHASE PAYMENT (BILL-WISE)
+        // 2. SECTION PILL BANNER
         val bannerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -438,7 +416,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
             }
         })
         tvPayHeader = TextView(this).apply {
-            text = "📊  PURCHASE PAYMENT (BILL-WISE)"
+            text = "📊  PURCHASE PAYMENT"
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(blueDark)
@@ -496,7 +474,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
         modeRow.addView(btnModeEditPay)
         body.addView(modeRow)
 
-        // 4. EDIT / DELETE PAYMENT FILTER PANEL (Visible only in Edit Mode)
+        // 4. EDIT / DELETE PAYMENT FILTER PANEL
         layoutEditPayPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -754,87 +732,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
 
         body.addView(twoCardRow(settledCard, payModeCard))
 
-        // 10. BILL-WISE PENDING PURCHASE DETAILS TABLE CARD
-        val billCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBg(cardWhite, 14, blueSoftBorder, 1)
-            elevation = dp(2).toFloat()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(9)
-            }
-        }
-
-        val billTopBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(blueDark, bluePrimary)
-            ).apply {
-                cornerRadii = floatArrayOf(
-                    dp(14).toFloat(), dp(14).toFloat(),
-                    dp(14).toFloat(), dp(14).toFloat(),
-                    0f, 0f, 0f, 0f
-                )
-            }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }
-        billTopBanner.addView(TextView(this).apply {
-            text = "📄  BILL-WISE PENDING PURCHASES (Tap a bill to pay directly)"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        billCard.addView(billTopBanner)
-
-        val hScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = true
-        }
-        val tableContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        // Table Header Row
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(bluePrimary)
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-        }
-        val colDefs = listOf(
-            Pair("Bill No", 76),
-            Pair("Lot ID", 92),
-            Pair("Date", 86),
-            Pair("Bill Amt", 82),
-            Pair("Pending", 82),
-            Pair("This Pay+Disc", 98),
-            Pair("New Bal", 82)
-        )
-        for ((title, wDp) in colDefs) {
-            headerRow.addView(TextView(this).apply {
-                text = title
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = if (title == "Bill No" || title == "Lot ID" || title == "Date") Gravity.START else Gravity.END
-                setPadding(dp(4), 0, dp(4), 0)
-                layoutParams = LinearLayout.LayoutParams(dp(wDp), LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
-        }
-        tableContainer.addView(headerRow)
-
-        llBillWiseRows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        tableContainer.addView(llBillWiseRows)
-
-        hScroll.addView(tableContainer)
-        billCard.addView(hScroll)
-        body.addView(billCard)
-
-        // 11. REMARKS / NOTES CARD
+        // 10. REMARKS / NOTES CARD
         etPayRemarks = EditText(this).apply {
             hint = "Optional note..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -860,9 +758,9 @@ class PurchasePaymentActivity : AppCompatActivity() {
             }
         )
 
-        // 12. PILL ACTION BUTTONS
+        // 11. PILL ACTION BUTTONS
         btnSavePayment = Button(this).apply {
-            text = "💾   SAVE PAYMENT & UPDATE BILLS"
+            text = "💾   SAVE PAYMENT"
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -900,7 +798,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
                     Toast.makeText(this@PurchasePaymentActivity, "Enter valid Paid Amount or Discount", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                allocateAmountToBills()
                 val bmp = generatePaymentJpgBitmap()
                 val payNo = etPayNo.text.toString().trim().ifEmpty { "PAY" }
                 shareBitmapJpgToWhatsapp(bmp, payNo, selectedSupplierPhone)
@@ -909,6 +806,12 @@ class PurchasePaymentActivity : AppCompatActivity() {
         body.addView(btnSendWhatsappVoucher)
 
         setContentView(outerRoot)
+    }
+
+    private fun updateTotalSettledDisplay() {
+        val amt = etPayAmount.text.toString().toDoubleOrNull() ?: 0.0
+        val disc = etPayDiscount.text.toString().toDoubleOrNull() ?: 0.0
+        tvPayTotalSettled.text = String.format(Locale.US, "Total Settled:\nRs. %.2f", amt + disc)
     }
 
     private fun handleSaveOrUpdatePayment() {
@@ -933,25 +836,9 @@ class PurchasePaymentActivity : AppCompatActivity() {
         }
 
         btnSavePayment.isEnabled = false
-        allocateAmountToBills()
-
         val voucherBitmap = generatePaymentJpgBitmap()
         val targetSupName = selectedSupplierName
         val targetPhone = selectedSupplierPhone
-
-        val allocationsForDb = ArrayList<Any>()
-        for (b in pendingBills) {
-            if (b.allocatedNow > 0.0) {
-                val allocMap = HashMap<String, Any>()
-                allocMap["billDocId"] = b.docId
-                allocMap["billNo"] = b.billNo
-                allocMap["lotId"] = b.lotId
-                allocMap["billDate"] = b.date
-                allocMap["allocatedAmount"] = b.allocatedNow
-                allocMap["remainingBalance"] = (b.pendingAmount - b.allocatedNow).coerceAtLeast(0.0)
-                allocationsForDb.add(allocMap)
-            }
-        }
 
         if (isEditMode && editingPaymentDocId.isNotEmpty()) {
             val updateData = hashMapOf<String, Any>(
@@ -964,12 +851,11 @@ class PurchasePaymentActivity : AppCompatActivity() {
                 "totalSettled" to totalSettled,
                 "payMode" to mode,
                 "paymentMode" to mode,
-                "remarks" to remarks,
-                "billAllocations" to allocationsForDb
+                "remarks" to remarks
             )
             db.collection("payments").document(editingPaymentDocId).update(updateData)
                 .addOnSuccessListener {
-                    applyPaymentBillUpdates(totalSettled, payNo, targetSupName, targetPhone, voucherBitmap)
+                    updateSupplierBalanceAfterSave(totalSettled, payNo, targetSupName, targetPhone, voucherBitmap)
                 }
                 .addOnFailureListener {
                     btnSavePayment.isEnabled = true
@@ -989,13 +875,12 @@ class PurchasePaymentActivity : AppCompatActivity() {
                 "payMode" to mode,
                 "paymentMode" to mode,
                 "remarks" to remarks,
-                "billAllocations" to allocationsForDb,
                 "timestamp" to System.currentTimeMillis()
             )
 
             db.collection("payments").document(payId).set(payData)
                 .addOnSuccessListener {
-                    applyPaymentBillUpdates(totalSettled, payNo, targetSupName, targetPhone, voucherBitmap)
+                    updateSupplierBalanceAfterSave(totalSettled, payNo, targetSupName, targetPhone, voucherBitmap)
                 }
                 .addOnFailureListener {
                     btnSavePayment.isEnabled = true
@@ -1004,16 +889,41 @@ class PurchasePaymentActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateSupplierBalanceAfterSave(
+        totalSettled: Double,
+        payNo: String,
+        targetSupName: String,
+        targetPhone: String,
+        voucherBitmap: Bitmap
+    ) {
+        val oldTotal = if (isEditMode) (oldPaymentAmount + oldPaymentDiscount) else 0.0
+        val diff = totalSettled - oldTotal
+        val updatedBalance = (calculatedTotalPayable - diff).coerceAtLeast(0.0)
+
+        db.collection("suppliers").document(selectedSupplierId)
+            .set(mapOf("currentBalance" to updatedBalance), SetOptions.merge())
+            .addOnCompleteListener {
+                val msg = if (isEditMode) "Payment Updated Successfully!" else "Payment Saved Successfully!"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                editingPaymentDocId = ""
+                resetForm()
+                if (isEditMode) loadPaymentsForEditFilter()
+
+                AlertDialog.Builder(this)
+                    .setTitle("Payment $payNo Saved")
+                    .setMessage("Send 3-inch JPG voucher to $targetSupName on WhatsApp now?")
+                    .setPositiveButton("SEND JPG VOUCHER") { _, _ ->
+                        shareBitmapJpgToWhatsapp(voucherBitmap, payNo, targetPhone)
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
+    }
+
     private fun generatePaymentJpgBitmap(): Bitmap {
         val width = 576
         val pad = 18f
-
-        val settledBills = pendingBills.filter { it.allocatedNow > 0.005 }
-        val rowCount = settledBills.size.coerceAtLeast(1)
-
-        val minPortraitHeight = 820
-        val estimatedHeight = 540 + (rowCount * 38)
-        val height = maxOf(minPortraitHeight, estimatedHeight)
+        val height = 640
 
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -1084,78 +994,56 @@ class PurchasePaymentActivity : AppCompatActivity() {
         y += 14f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
-        y += 28f
+        y += 30f
         val supDisplay = selectedSupplierName.ifEmpty { "Supplier" }.take(22)
         canvas.drawText("Supplier : $supDisplay", pad, y, pBodyBold)
         canvas.drawText("Date : $selectedDateStr", width - pad, y, pBodyRightBold)
 
-        y += 24f
+        y += 26f
         val payNo = etPayNo.text.toString().trim()
         val payMode = spPayMode.selectedItem?.toString() ?: "Cash"
         canvas.drawText("Voucher No : $payNo", pad, y, pBodyReg)
         canvas.drawText("Mode : $payMode", width - pad, y, pBodyRightBold)
 
-        y += 14f
-        canvas.drawLine(pad, y, width - pad, y, pDash)
-
-        y += 26f
-        canvas.drawText("Bill / Lot", pad, y, pBodyBold)
-        canvas.drawText("Date", 290f, y, pBodyRightBold)
-        canvas.drawText("Due", 430f, y, pBodyRightBold)
-        canvas.drawText("Paid", width - pad, y, pBodyRightBold)
-
-        y += 12f
+        y += 16f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
         val paidAmt = etPayAmount.text.toString().toDoubleOrNull() ?: 0.0
         val discAmt = etPayDiscount.text.toString().toDoubleOrNull() ?: 0.0
         val totalSettled = paidAmt + discAmt
 
-        if (settledBills.isNotEmpty()) {
-            for (b in settledBills) {
-                y += 30f
-                canvas.drawText(b.billNo.take(14), pad, y, pBodyReg)
-                canvas.drawText(b.date, 290f, y, pBodyRightReg)
-                canvas.drawText(String.format(Locale.US, "%.2f", b.pendingAmount), 430f, y, pBodyRightReg)
-                canvas.drawText(String.format(Locale.US, "%.2f", b.allocatedNow), width - pad, y, pBodyRightReg)
-            }
-        } else {
-            y += 30f
-            canvas.drawText("On-Account Payment", pad, y, pBodyReg)
-            canvas.drawText(selectedDateStr, 290f, y, pBodyRightReg)
-            canvas.drawText(String.format(Locale.US, "%.2f", calculatedTotalPayable), 430f, y, pBodyRightReg)
-            canvas.drawText(String.format(Locale.US, "%.2f", totalSettled), width - pad, y, pBodyRightReg)
-        }
-
-        y += 24f
-        canvas.drawLine(pad, y, width - pad, y, pDash)
-
         val opBal = calculatedTotalPayable
         val closingBal = (opBal - totalSettled).coerceAtLeast(0.0)
 
-        y += 28f
-        canvas.drawText("Opening Payable :", 380f, y, pBodyRightBold)
+        y += 34f
+        canvas.drawText("Opening Payable :", 360f, y, pBodyRightBold)
         canvas.drawText(String.format(Locale.US, "Rs. %,.2f", opBal), width - pad, y, pBodyRightBold)
 
-        y += 28f
-        canvas.drawText("Paid Amount :", 380f, y, pBodyRightReg)
+        y += 32f
+        canvas.drawText("Paid Amount :", 360f, y, pBodyRightReg)
         canvas.drawText(String.format(Locale.US, "Rs. %,.2f", paidAmt), width - pad, y, pBodyRightReg)
 
-        y += 26f
-        canvas.drawText("Discount :", 380f, y, pBodyRightReg)
+        y += 30f
+        canvas.drawText("Discount :", 360f, y, pBodyRightReg)
         canvas.drawText(String.format(Locale.US, "Rs. %,.2f", discAmt), width - pad, y, pBodyRightReg)
 
-        y += 10f
+        y += 14f
         canvas.drawLine(pad, y, width - pad, y, pSolid)
 
-        y += 28f
-        canvas.drawText("Balance Payable :", 380f, y, pBodyRightBold)
+        y += 32f
+        canvas.drawText("Balance Payable :", 360f, y, pBodyRightBold)
         canvas.drawText(String.format(Locale.US, "Rs. %,.2f", closingBal), width - pad, y, pBodyRightBold)
 
-        y += 24f
+        val remarks = etPayRemarks.text.toString().trim()
+        if (remarks.isNotEmpty()) {
+            y += 30f
+            canvas.drawText("Note: $remarks".take(45), pad, y, pBodyReg)
+        }
+
+        y += 26f
         canvas.drawLine(pad, y, width - pad, y, pDash)
 
-        val finalHeight = (y + 35f).toInt().coerceAtLeast(800).coerceAtMost(height)
+        val finalHeight = (y + 35f).toInt().coerceAtMost(height)
         return Bitmap.createBitmap(bmp, 0, 0, width, finalHeight)
     }
 
@@ -1225,58 +1113,9 @@ class PurchasePaymentActivity : AppCompatActivity() {
         }
     }
 
-    private fun clearJsonArray(arr: JSONArray) {
-        while (arr.length() > 0) arr.remove(0)
-    }
-
-    private fun applyPaymentBillUpdates(
-        totalSettled: Double,
-        payNo: String,
-        targetSupName: String,
-        targetPhone: String,
-        voucherBitmap: Bitmap
-    ) {
-        for (b in pendingBills) {
-            if (b.allocatedNow > 0.0) {
-                val newPaid = b.alreadyPaid + b.allocatedNow
-                val newBal = (b.totalAmount - newPaid).coerceAtLeast(0.0)
-                val status = if (newBal <= 0.01) "Paid" else "Partial"
-                db.collection("purchases").document(b.docId).update(
-                    mapOf(
-                        "paidAmount" to newPaid,
-                        "balanceAmount" to newBal,
-                        "paymentStatus" to status
-                    )
-                )
-            }
-        }
-
-        val updatedBalance = (calculatedTotalPayable - totalSettled).coerceAtLeast(0.0)
-        db.collection("suppliers").document(selectedSupplierId)
-            .set(mapOf("currentBalance" to updatedBalance), SetOptions.merge())
-            .addOnCompleteListener {
-                val msg = if (isEditMode) "Payment Updated Successfully!" else "Payment Saved & Bill-wise Adjusted!"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                editingPaymentDocId = ""
-                clearJsonArray(oldAllocationsJson)
-                resetForm()
-                if (isEditMode) loadPaymentsForEditFilter()
-
-                AlertDialog.Builder(this)
-                    .setTitle("Payment $payNo Saved")
-                    .setMessage("Send 3-inch JPG voucher to $targetSupName on WhatsApp now?")
-                    .setPositiveButton("SEND JPG VOUCHER") { _, _ ->
-                        shareBitmapJpgToWhatsapp(voucherBitmap, payNo, targetPhone)
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
-            }
-    }
-
     private fun switchToNewMode() {
         isEditMode = false
         editingPaymentDocId = ""
-        clearJsonArray(oldAllocationsJson)
         layoutEditPayPanel.visibility = View.GONE
 
         btnModeNewPay.background = pillGradientBg(blueDark, bluePrimary, 12)
@@ -1285,8 +1124,8 @@ class PurchasePaymentActivity : AppCompatActivity() {
         btnModeEditPay.background = roundBg(cardWhite, 12, bluePrimary, 1)
         btnModeEditPay.setTextColor(blueDark)
 
-        tvPayHeader.text = "📊  PURCHASE PAYMENT (BILL-WISE)"
-        btnSavePayment.text = "💾   SAVE PAYMENT & UPDATE BILLS"
+        tvPayHeader.text = "📊  PURCHASE PAYMENT"
+        btnSavePayment.text = "💾   SAVE PAYMENT"
         btnSavePayment.background = pillGradientBg(blueDark, bluePrimary, 26)
         resetForm()
     }
@@ -1294,7 +1133,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
     private fun switchToEditMode() {
         isEditMode = true
         editingPaymentDocId = ""
-        clearJsonArray(oldAllocationsJson)
         layoutEditPayPanel.visibility = View.VISIBLE
 
         btnModeEditPay.background = pillGradientBg(orangeEdit, Color.parseColor("#EA580C"), 12)
@@ -1304,7 +1142,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
         btnModeNewPay.setTextColor(blueDark)
 
         tvPayHeader.text = "✎  EDIT / DELETE PURCHASE PAYMENT"
-        btnSavePayment.text = "✓   UPDATE PAYMENT & BILLS"
+        btnSavePayment.text = "✓   UPDATE PAYMENT"
         btnSavePayment.background = pillGradientBg(orangeEdit, Color.parseColor("#EA580C"), 26)
         resetForm()
         loadPaymentsForEditFilter()
@@ -1426,7 +1264,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
     private fun confirmAndDeletePayment(docId: String, pNo: String, data: Map<String, Any>) {
         AlertDialog.Builder(this)
             .setTitle("Delete Payment")
-            .setMessage("Are you sure you want to delete $pNo? Purchase bill balances and Supplier payable will be restored.")
+            .setMessage("Are you sure you want to delete $pNo? Supplier payable balance will be restored.")
             .setPositiveButton("DELETE") { _, _ ->
                 deletePaymentAndRestore(docId, data)
             }
@@ -1439,39 +1277,9 @@ class PurchasePaymentActivity : AppCompatActivity() {
         val amt = (data["amount"] as? Number)?.toDouble() ?: 0.0
         val disc = (data["discount"] as? Number)?.toDouble() ?: 0.0
         val totalRev = amt + disc
-        val rawAllocs = data["billAllocations"] as? List<*>
 
         db.collection("payments").document(docId).delete()
             .addOnSuccessListener {
-                if (rawAllocs != null) {
-                    for (entry in rawAllocs) {
-                        val map = entry as? Map<*, *> ?: continue
-                        val bDocId = map["billDocId"]?.toString() ?: ""
-                        val allocAmt = (map["allocatedAmount"] as? Number)?.toDouble() ?: 0.0
-                        if (bDocId.isNotEmpty() && allocAmt > 0.0) {
-                            val purRef = db.collection("purchases").document(bDocId)
-                            db.runTransaction { tr ->
-                                val snap = tr.get(purRef)
-                                if (snap.exists()) {
-                                    val total = snap.getDouble("grandTotal") ?: snap.getDouble("amount") ?: 0.0
-                                    val currPaid = snap.getDouble("paidAmount") ?: 0.0
-                                    val restoredPaid = (currPaid - allocAmt).coerceAtLeast(0.0)
-                                    val restoredBal = (total - restoredPaid).coerceAtLeast(0.0)
-                                    val status = if (restoredPaid <= 0.01) "Unpaid" else "Partial"
-                                    tr.update(
-                                        purRef,
-                                        mapOf(
-                                            "paidAmount" to restoredPaid,
-                                            "balanceAmount" to restoredBal,
-                                            "paymentStatus" to status
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (supId.isNotEmpty()) {
                     val supRef = db.collection("suppliers").document(supId)
                     db.runTransaction { tr ->
@@ -1487,7 +1295,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
                     editingPaymentDocId = ""
                     resetForm()
                 }
-                Toast.makeText(this, "Payment Deleted & Balances Restored!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Payment Deleted & Balance Restored!", Toast.LENGTH_SHORT).show()
                 loadPaymentsForEditFilter()
             }
             .addOnFailureListener {
@@ -1510,7 +1318,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
         selectedDateStr = pDate
         selectedSupplierId = oldPaymentSupplierId
         selectedSupplierName = sName
-        targetSpecificBillDocId = ""
 
         val foundSup = supplierList.find { it.id == oldPaymentSupplierId || it.name.equals(sName, ignoreCase = true) }
         selectedSupplierOpBal = foundSup?.opBal ?: 0.0
@@ -1524,40 +1331,10 @@ class PurchasePaymentActivity : AppCompatActivity() {
         val modeIdx = modes.indexOfFirst { it.equals(pMode, ignoreCase = true) }
         if (modeIdx >= 0) spPayMode.setSelection(modeIdx)
 
-        clearJsonArray(oldAllocationsJson)
-        val rawAllocs = data["billAllocations"] as? List<*>
-        if (rawAllocs != null) {
-            for (entry in rawAllocs) {
-                val map = entry as? Map<*, *> ?: continue
-                val obj = JSONObject()
-                obj.put("billDocId", map["billDocId"]?.toString() ?: "")
-                obj.put("allocatedAmount", (map["allocatedAmount"] as? Number)?.toDouble() ?: 0.0)
-                oldAllocationsJson.put(obj)
-            }
-        }
-
-        for (i in 0 until oldAllocationsJson.length()) {
-            val obj = oldAllocationsJson.getJSONObject(i)
-            val bDocId = obj.optString("billDocId", "")
-            val prevAlloc = obj.optDouble("allocatedAmount", 0.0)
-            if (bDocId.isNotEmpty() && prevAlloc > 0.0) {
-                val purRef = db.collection("purchases").document(bDocId)
-                db.runTransaction { tr ->
-                    val snap = tr.get(purRef)
-                    if (snap.exists()) {
-                        val total = snap.getDouble("grandTotal") ?: snap.getDouble("amount") ?: 0.0
-                        val currPaid = snap.getDouble("paidAmount") ?: 0.0
-                        val revPaid = (currPaid - prevAlloc).coerceAtLeast(0.0)
-                        val revBal = (total - revPaid).coerceAtLeast(0.0)
-                        tr.update(purRef, mapOf("paidAmount" to revPaid, "balanceAmount" to revBal))
-                    }
-                }
-            }
-        }
-
         etPayAmount.setText(String.format(Locale.US, "%.2f", oldPaymentAmount))
         etPayDiscount.setText(if (oldPaymentDiscount > 0.0) String.format(Locale.US, "%.2f", oldPaymentDiscount) else "")
-        loadPendingBillsForSupplier(selectedSupplierId, selectedSupplierName, selectedSupplierOpBal)
+        updateTotalSettledDisplay()
+        loadSupplierTotalPayable(selectedSupplierId, selectedSupplierName, selectedSupplierOpBal)
         Toast.makeText(this, "Loaded $pNo for editing", Toast.LENGTH_SHORT).show()
     }
 
@@ -1621,24 +1398,19 @@ class PurchasePaymentActivity : AppCompatActivity() {
             selectedSupplierName = chosen.name
             selectedSupplierPhone = chosen.phone
             selectedSupplierOpBal = chosen.opBal
-            targetSpecificBillDocId = ""
             etSearchSupplier.setText(chosen.name)
             tvSupPayable.text = "Calculating Payable..."
-            loadPendingBillsForSupplier(chosen.id, chosen.name, chosen.opBal)
+            loadSupplierTotalPayable(chosen.id, chosen.name, chosen.opBal)
             dialog.dismiss()
         }
 
         dialog.show()
     }
 
-    private fun loadPendingBillsForSupplier(supId: String, supName: String, opBal: Double) {
-        pendingBills.clear()
-        refreshBillWiseGrid()
-
+    private fun loadSupplierTotalPayable(supId: String, supName: String, opBal: Double) {
         db.collection("purchases")
             .get()
             .addOnSuccessListener { snap ->
-                pendingBills.clear()
                 var totalBillsPending = 0.0
 
                 for (doc in snap) {
@@ -1659,18 +1431,6 @@ class PurchasePaymentActivity : AppCompatActivity() {
 
                     if (bal > 0.01) {
                         totalBillsPending += bal
-                        pendingBills.add(
-                            PendingPurBill(
-                                docId = doc.id,
-                                billNo = doc.getString("billNo") ?: doc.id,
-                                lotId = doc.getString("lotId") ?: doc.getString("batchId") ?: "-",
-                                date = doc.getString("date") ?: "-",
-                                totalAmount = total,
-                                alreadyPaid = paid,
-                                pendingAmount = bal,
-                                timestamp = doc.getLong("timestamp") ?: doc.getLong("createdAt") ?: 0L
-                            )
-                        )
                     }
                 }
 
@@ -1681,132 +1441,7 @@ class PurchasePaymentActivity : AppCompatActivity() {
                     db.collection("suppliers").document(supId)
                         .set(mapOf("currentBalance" to calculatedTotalPayable), SetOptions.merge())
                 }
-
-                pendingBills.sortBy { it.timestamp }
-                allocateAmountToBills()
-                refreshBillWiseGrid()
             }
-    }
-
-    private fun allocateAmountToBills() {
-        val amt = etPayAmount.text.toString().toDoubleOrNull() ?: 0.0
-        val disc = etPayDiscount.text.toString().toDoubleOrNull() ?: 0.0
-        var remaining = amt + disc
-
-        tvPayTotalSettled.text = String.format(Locale.US, "Total Settled:\nRs. %.2f", remaining)
-
-        for (b in pendingBills) b.allocatedNow = 0.0
-
-        if (targetSpecificBillDocId.isNotEmpty()) {
-            val target = pendingBills.find { it.docId == targetSpecificBillDocId }
-            if (target != null && remaining > 0.0) {
-                val alloc = minOf(remaining, target.pendingAmount)
-                target.allocatedNow = alloc
-                remaining -= alloc
-            }
-        }
-
-        for (b in pendingBills) {
-            if (remaining <= 0.0) break
-            if (b.docId == targetSpecificBillDocId) continue
-            val alloc = minOf(remaining, b.pendingAmount)
-            b.allocatedNow = alloc
-            remaining -= alloc
-        }
-    }
-
-    private fun makeTableCell(
-        textStr: String,
-        widthDp: Int,
-        alignRight: Boolean = false,
-        bold: Boolean = false,
-        colorInt: Int = inkDark
-    ): TextView {
-        return TextView(this).apply {
-            text = textStr
-            setTextColor(colorInt)
-            textSize = 12f
-            setPadding(dp(6), dp(10), dp(6), dp(10))
-            gravity = (if (alignRight) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
-            if (bold) setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(dp(widthDp), LinearLayout.LayoutParams.WRAP_CONTENT)
-        }
-    }
-
-    private fun refreshBillWiseGrid() {
-        llBillWiseRows.removeAllViews()
-
-        if (pendingBills.isEmpty()) {
-            val emptyRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(cardWhite)
-                setPadding(dp(12), dp(14), dp(12), dp(14))
-            }
-            emptyRow.addView(TextView(this).apply {
-                text = "ℹ️"
-                textSize = 15f
-                setPadding(0, 0, dp(8), 0)
-            })
-            emptyRow.addView(TextView(this).apply {
-                text = if (selectedSupplierId.isEmpty()) {
-                    "Select a supplier to view bill-wise pending details."
-                } else {
-                    "No pending credit purchase bills found."
-                }
-                setTextColor(inkMuted)
-                textSize = 12.5f
-                setTypeface(null, Typeface.BOLD)
-            })
-            llBillWiseRows.addView(emptyRow)
-            return
-        }
-
-        for (idx in pendingBills.indices) {
-            val b = pendingBills[idx]
-            val newBal = (b.pendingAmount - b.allocatedNow).coerceAtLeast(0.0)
-            val isTargeted = (b.docId == targetSpecificBillDocId)
-
-            val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(
-                    when {
-                        isTargeted -> Color.parseColor("#FEF08A")
-                        idx % 2 == 0 -> cardWhite
-                        else -> Color.parseColor("#EFF6FF")
-                    }
-                )
-            }
-
-            rowLayout.addView(makeTableCell(b.billNo, 76, bold = true, colorInt = inkDark))
-            rowLayout.addView(makeTableCell(b.lotId, 92, colorInt = inkMuted))
-            rowLayout.addView(makeTableCell(b.date, 86, colorInt = inkDark))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.totalAmount), 82, alignRight = true))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.pendingAmount), 82, alignRight = true, bold = true, colorInt = Color.parseColor("#C2410C")))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", b.allocatedNow), 98, alignRight = true, bold = true, colorInt = greenAmt))
-            rowLayout.addView(makeTableCell(String.format(Locale.US, "%.2f", newBal), 82, alignRight = true, bold = true, colorInt = bluePrimary))
-
-            rowLayout.setOnClickListener {
-                targetSpecificBillDocId = b.docId
-                val currDisc = etPayDiscount.text.toString().toDoubleOrNull() ?: 0.0
-                val netToPay = (b.pendingAmount - currDisc).coerceAtLeast(0.0)
-                etPayAmount.setText(String.format(Locale.US, "%.2f", netToPay))
-                Toast.makeText(
-                    this,
-                    String.format(Locale.US, "Selected %s (Rs. %.2f)", b.billNo, b.pendingAmount),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-
-            llBillWiseRows.addView(rowLayout)
-            llBillWiseRows.addView(View(this).apply {
-                setBackgroundColor(borderGray)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(1)
-                )
-            })
-        }
     }
 
     private fun fetchNextPaymentNo() {
@@ -1851,9 +1486,9 @@ class PurchasePaymentActivity : AppCompatActivity() {
         selectedSupplierPhone = ""
         selectedSupplierOpBal = 0.0
         calculatedTotalPayable = 0.0
-        targetSpecificBillDocId = ""
-        pendingBills.clear()
-        refreshBillWiseGrid()
+        oldPaymentSupplierId = ""
+        oldPaymentAmount = 0.0
+        oldPaymentDiscount = 0.0
 
         etSearchSupplier.setText("")
         tvSupPayable.text = "Total Payable Balance:  Rs. 0.00"
