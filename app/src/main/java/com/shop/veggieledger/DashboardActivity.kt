@@ -123,16 +123,6 @@ class DashboardActivity : AppCompatActivity() {
             }
         }
     }
-    // Button 1: Stock Inward
-btnOnionInward.setOnClickListener {
-    startActivity(Intent(this, OnionStockInwardActivity::class.java))
-}
-
-// Button 2: Onion Purchase / Commission
-btnOnionPurchase.setOnClickListener {
-    startActivity(Intent(this, OnionPurchaseActivity::class.java))
-}
-
 
     private fun buildNewUi() {
         val scroll = ScrollView(this).apply {
@@ -308,6 +298,13 @@ btnOnionPurchase.setOnClickListener {
             MenuItem("INCOME AND EXPENSES", "📊", ExpenseIncomeActivity::class.java)
         )
         addSectionBlock(root, "ENTRIES", "✏️", ocean, oceanSoft, entries)
+
+        // 4B. ONION MODULE
+        val onionItems = listOf(
+            MenuItem("ONION STOCK INWARD", "🧅", OnionStockInwardActivity::class.java),
+            MenuItem("ONION PURCHASE", "🧾", OnionPurchaseActivity::class.java)
+        )
+        addSectionBlock(root, "ONION", "🧅", amber, amberSoft, onionItems)
 
         // 5. REPORTS SECTION
         val reportSectionBody = LinearLayout(this).apply {
