@@ -98,6 +98,9 @@
 <activity
     android:name=".OnionPurchaseActivity"
     android:exported="false" />
+        <activity
+    android:name=".CustomerBillShareActivity"
+    android:exported="false" />
         
     </application>
 
