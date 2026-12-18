@@ -92,7 +92,13 @@
             android:name=".TransactionHistoryActivity"
             android:exported="false" />
 <activity android:name=".MonthlyReportActivity" android:exported="false" />
-
+<activity
+    android:name=".OnionStockInwardActivity"
+    android:exported="false" />
+<activity
+    android:name=".OnionPurchaseActivity"
+    android:exported="false" />
+        
     </application>
 
 </manifest>
