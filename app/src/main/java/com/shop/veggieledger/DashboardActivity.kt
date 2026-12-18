@@ -123,6 +123,16 @@ class DashboardActivity : AppCompatActivity() {
             }
         }
     }
+    // Button 1: Stock Inward
+btnOnionInward.setOnClickListener {
+    startActivity(Intent(this, OnionStockInwardActivity::class.java))
+}
+
+// Button 2: Onion Purchase / Commission
+btnOnionPurchase.setOnClickListener {
+    startActivity(Intent(this, OnionPurchaseActivity::class.java))
+}
+
 
     private fun buildNewUi() {
         val scroll = ScrollView(this).apply {
