@@ -357,7 +357,8 @@ class DashboardActivity : AppCompatActivity() {
             MenuItem("DAYSALES REPORT", "📅", DailySalesEditActivity::class.java),
             MenuItem("SUPPLIER WISE SALES REPORT", "📑", ReportsHubActivity::class.java, "SUPPLIER_WISE_SALES"),
             MenuItem("CUSTOMER STATEMENT", "👤", CustomerLedgerStatementActivity::class.java),
-            MenuItem("CUSTOMER OUTSTANDING", "👥", CustomerOutstandingActivity::class.java)
+            MenuItem("CUSTOMER OUTSTANDING", "👥", CustomerOutstandingActivity::class.java),
+            MenuItem("WHATSAPP BILL", "📲", CustomerBillShareActivity::class.java)
         )
         addSubReportGroup(reportSectionBody, "SALES REPORT", "💰", teal, tealSoft, salesReports)
 
