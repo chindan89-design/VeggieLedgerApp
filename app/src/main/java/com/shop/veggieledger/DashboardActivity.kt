@@ -281,15 +281,38 @@ class DashboardActivity : AppCompatActivity() {
 
         root.addView(kpiCard)
 
-        // 3. MASTERS
+        // 3. ONION SECTION (TOP — Collapsible)
+        val onionItems = listOf(
+            MenuItem("ONION STOCK INWARD", "🧅", OnionStockInwardActivity::class.java),
+            MenuItem("ONION PURCHASE", "🧾", OnionPurchaseActivity::class.java)
+        )
+        addSectionBlock(root, "ONION", "🧅", amber, amberSoft, onionItems)
+
+        // 4. COCONUT SECTION (Collapsible wrapper containing Masters, Entries & Reports)
+        val coconutBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+        }
+        val coconutHeader = makeCollapsibleBar(
+            title = "COCONUT",
+            icon = "🥥",
+            accentColor = emerald,
+            softBg = emeraldSoft,
+            targetBody = coconutBody,
+            isSub = false
+        )
+        root.addView(coconutHeader)
+        root.addView(coconutBody)
+
+        // 4A. MASTERS inside Coconut
         val masters = listOf(
             MenuItem("SUPPLIER", "🏭", SupplierMasterActivity::class.java),
             MenuItem("CUSTOMER", "👥", CustomerMasterActivity::class.java),
             MenuItem("ITEMS", "📦", ItemMasterActivity::class.java)
         )
-        addSectionBlock(root, "MASTERS", "👤", emerald, emeraldSoft, masters)
+        addSubReportGroup(coconutBody, "MASTERS", "👤", emerald, emeraldSoft, masters)
 
-        // 4. ENTRIES
+        // 4B. ENTRIES inside Coconut
         val entries = listOf(
             MenuItem("PURCHASE", "🛒", PurchaseActivity::class.java),
             MenuItem("SALES", "💰", SalesActivity::class.java),
@@ -297,16 +320,9 @@ class DashboardActivity : AppCompatActivity() {
             MenuItem("RECEIPT", "🧾", SalesReceiptActivity::class.java),
             MenuItem("INCOME AND EXPENSES", "📊", ExpenseIncomeActivity::class.java)
         )
-        addSectionBlock(root, "ENTRIES", "✏️", ocean, oceanSoft, entries)
+        addSubReportGroup(coconutBody, "ENTRIES", "✏️", ocean, oceanSoft, entries)
 
-        // 4B. ONION MODULE
-        val onionItems = listOf(
-            MenuItem("ONION STOCK INWARD", "🧅", OnionStockInwardActivity::class.java),
-            MenuItem("ONION PURCHASE", "🧾", OnionPurchaseActivity::class.java)
-        )
-        addSectionBlock(root, "ONION", "🧅", amber, amberSoft, onionItems)
-
-        // 5. REPORTS SECTION
+        // 4C. REPORTS inside Coconut
         val reportSectionBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = boxBg(cardWhite, 16, borderLight, 1)
@@ -318,17 +334,16 @@ class DashboardActivity : AppCompatActivity() {
                 topMargin = dp(4)
             }
         }
-
         val reportHeader = makeCollapsibleBar(
             title = "REPORTS",
             icon = "📈",
             accentColor = crimson,
             softBg = crimsonSoft,
             targetBody = reportSectionBody,
-            isSub = false
+            isSub = true
         )
-        root.addView(reportHeader)
-        root.addView(reportSectionBody)
+        coconutBody.addView(reportHeader)
+        coconutBody.addView(reportSectionBody)
 
         val purchaseReports = listOf(
             MenuItem("DATEWISE REPORT", "📅", ReportsHubActivity::class.java, "PURCHASE_DATEWISE"),
