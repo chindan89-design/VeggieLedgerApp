@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -53,6 +54,12 @@ class OnionStockInwardActivity : AppCompatActivity() {
         loadPendingInwards()
     }
 
+    override fun onResume() {
+        super.onResume()
+        loadSuppliers()
+        loadPendingInwards()
+    }
+
     private fun cardBg(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         setColor(Color.WHITE)
@@ -68,7 +75,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
         setPadding(0, 10, 0, 4)
     }
 
-    private fun input(hintText: String, inputTypeFlag: Int = android.text.InputType.TYPE_CLASS_TEXT): EditText =
+    private fun input(hintText: String, inputTypeFlag: Int = InputType.TYPE_CLASS_TEXT): EditText =
         EditText(this).apply {
             hint = hintText
             inputType = inputTypeFlag
@@ -95,7 +102,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
             text = "1. ONION STOCK INWARD ENTRY"
             textSize = 16f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#1B5E20"))
+            setTextColor(Color.parseColor("#B45309"))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 10)
         })
@@ -115,7 +122,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
         }
         formCard.addView(etDate)
 
-        formCard.addView(label("Party / Supplier Name *"))
+        formCard.addView(label("Onion Supplier / Party Name *"))
         spSupplier = Spinner(this).apply {
             setBackgroundResource(android.R.drawable.btn_dropdown)
         }
@@ -136,7 +143,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
             }
         }
         colBag.addView(label("Total Bags *"))
-        etBags = input("Bags", android.text.InputType.TYPE_CLASS_NUMBER)
+        etBags = input("Bags", InputType.TYPE_CLASS_NUMBER)
         colBag.addView(etBags)
 
         val colKg = LinearLayout(this).apply {
@@ -146,7 +153,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
             }
         }
         colKg.addView(label("Total KG *"))
-        etKgs = input("KG", android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        etKgs = input("KG", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         colKg.addView(etKgs)
 
         rowBagKg.addView(colBag)
@@ -164,7 +171,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
 
         etLorryNo = input("Lorry No (Optional)")
         etDriverName = input("Driver Name (Optional)")
-        etDriverPhone = input("Driver Phone (Optional)", android.text.InputType.TYPE_CLASS_PHONE)
+        etDriverPhone = input("Driver Phone (Optional)", InputType.TYPE_CLASS_PHONE)
         etArea = input("Area / Origin (e.g. Nagari, Odisha, AP)")
 
         formCard.addView(etLorryNo)
@@ -217,12 +224,19 @@ class OnionStockInwardActivity : AppCompatActivity() {
         db.collection("suppliers").get().addOnSuccessListener { snap ->
             supplierList.clear()
             for (d in snap) {
+                val cat = d.getString("category")?.trim().orEmpty()
+                // Onion எனக் குறிப்பிட்ட சப்ளையர்கள் மட்டும்
+                if (!cat.equals("ONION", ignoreCase = true)) continue
                 val nm = d.getString("name") ?: d.getString("supplierName") ?: continue
                 if (nm.isNotBlank() && !supplierList.contains(nm)) supplierList.add(nm)
             }
             supplierList.sort()
-            if (supplierList.isEmpty()) supplierList.add("General Supplier")
+            if (supplierList.isEmpty()) {
+                supplierList.add("No Onion Suppliers")
+            }
             spSupplier.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, supplierList)
+        }.addOnFailureListener {
+            Toast.makeText(this, "Error loading suppliers: ${it.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -232,8 +246,12 @@ class OnionStockInwardActivity : AppCompatActivity() {
         val bags = etBags.text.toString().trim().toIntOrNull() ?: 0
         val kgs = etKgs.text.toString().trim().toDoubleOrNull() ?: 0.0
 
-        if (supplier.isEmpty() || lotNo.isEmpty() || bags <= 0 || kgs <= 0.0) {
-            Toast.makeText(this, "Enter Supplier, Lot No, Bags & KG!", Toast.LENGTH_SHORT).show()
+        if (supplier.isEmpty() || supplier == "No Onion Suppliers") {
+            Toast.makeText(this, "First add an ONION supplier in Supplier Master!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (lotNo.isEmpty() || bags <= 0 || kgs <= 0.0) {
+            Toast.makeText(this, "Enter Lot No, Bags & KG!", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -315,7 +333,7 @@ class OnionStockInwardActivity : AppCompatActivity() {
                     text = "Lot: $lot  |  $sup"
                     textSize = 14f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#1B5E20"))
+                    setTextColor(Color.parseColor("#B45309"))
                 })
                 box.addView(TextView(this).apply {
                     text = "Date: $dt  |  Bags: $bags  |  KG: $kgs" + if (!area.isNullOrEmpty()) "  |  Area: $area" else ""
