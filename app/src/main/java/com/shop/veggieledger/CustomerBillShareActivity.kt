@@ -75,7 +75,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = "A.T.E. Bill (WhatsApp / Image)"
+        supportActionBar?.title = "A. Thisai Eswaran - Invoice"
 
         val cal = Calendar.getInstance()
         selectedDateStr = sdf.format(cal.time)
@@ -116,15 +116,15 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         card.addView(TextView(this).apply {
-            text = "A. திசை ஈஸ்வரன் - பில்"
-            textSize = 16f
+            text = "A. THISAI ESWARAN - INVOICE"
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#7A1228"))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 10)
         })
 
-        card.addView(label("தேதி (Date) *"))
+        card.addView(label("Date *"))
         etDate = EditText(this).apply {
             setText(selectedDateStr)
             isFocusable = false
@@ -135,7 +135,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
         card.addView(etDate)
 
-        card.addView(label("பெயர் (Customer Name) *"))
+        card.addView(label("Customer Name *"))
         spCustomer = Spinner(this).apply {
             setBackgroundResource(android.R.drawable.btn_dropdown)
         }
@@ -168,7 +168,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         tvPreview = TextView(this).apply {
-            text = "தேதி & கஸ்டமர் பெயரைத் தேர்வு செய்து SUBMIT அழுத்தவும்."
+            text = "Select Date & Customer Name, then tap SUBMIT."
             textSize = 12.5f
             setTextColor(Color.parseColor("#2B0A12"))
             typeface = Typeface.MONOSPACE
@@ -193,7 +193,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         main.addView(btnWhatsAppText)
 
         btnWhatsAppPdf = Button(this).apply {
-            text = "🧾 SHARE A.T.E. BILL PDF ON WHATSAPP"
+            text = "🧾 SHARE INVOICE PDF ON WHATSAPP"
             setBackgroundColor(Color.parseColor("#7A1228"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -207,7 +207,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         main.addView(btnWhatsAppPdf)
 
         btnSaveImage = Button(this).apply {
-            text = "🖼️ SAVE BILL AS IMAGE (GALLERY)"
+            text = "🖼️ SAVE INVOICE AS IMAGE (GALLERY)"
             setBackgroundColor(Color.parseColor("#0284C7"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -312,6 +312,10 @@ class CustomerBillShareActivity : AppCompatActivity() {
         return name.contains("onion", ignoreCase = true) || name.contains("வெங்காயம்")
     }
 
+    private fun isTomato(name: String): Boolean {
+        return name.contains("tomato", ignoreCase = true) || name.contains("தக்காளி")
+    }
+
     private fun setActionButtonsEnabled(enabled: Boolean) {
         btnWhatsAppText.isEnabled = enabled
         btnWhatsAppPdf.isEnabled = enabled
@@ -370,7 +374,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
                     val bNo = safeString(d, "billNo")
                     if (bNo.isNotEmpty()) billNos.add(bNo)
 
-                    val rawItem = safeString(d, "itemName").ifEmpty { "தேங்காய்" }
+                    val rawItem = safeString(d, "itemName").ifEmpty { "Coconut" }
                     val qty = safeDouble(d, "qtyKgs").let { if (it > 0.0) it else safeDouble(d, "kgs") }
                     val rt = safeDouble(d, "rate")
 
@@ -418,49 +422,57 @@ class CustomerBillShareActivity : AppCompatActivity() {
     private fun buildFormattedThermalText() {
         val sb = StringBuilder()
         val line = "--------------------------------"
-        sb.append("   ஸ்ரீ அங்காள பரமேஸ்வரி துணை\n")
-        sb.append("        A. திசை ஈஸ்வரன்\n")
-        sb.append("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்\n")
-        sb.append("A.T.E. நெ.M38, B98, கோயம்பேடு, சென்னை-107\n")
-        sb.append("G.Pay: 9841666651 | Cell: 9840457613\n")
+        sb.append("            INVOICE\n")
+        sb.append("       A. THISAI ESWARAN\n")
+        sb.append("Tomato, Coconut, Onion Wholesale\n")
+        sb.append("Shop No. M38, B98, Periyar Market,\n")
+        sb.append("     Koyambedu, Chennai - 107\n")
+        sb.append("Cell: 9840457613 | G.Pay: 9841666651\n")
         sb.append("$line\n")
-        sb.append("எண்: $billNoDisplay    தேதி: $selectedDateStr\n")
-        sb.append("பெயர்: $currentCustomer\n")
+        sb.append("Invoice No: $billNoDisplay  Date: $selectedDateStr\n")
+        sb.append("Customer: $currentCustomer\n")
         sb.append("$line\n")
 
         val coconutItems = billItems.filter { isCoconut(it.itemName) }
         val onionItems = billItems.filter { isOnion(it.itemName) }
+        val tomatoItems = billItems.filter { isTomato(it.itemName) }
 
         if (coconutItems.isNotEmpty()) {
             val kg = coconutItems.sumOf { it.kgs }
             val rt = coconutItems.last().rate
             val amt = coconutItems.sumOf { it.amount }
-            sb.append("தேங்காய்  : ${fmtQty(kg)} x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
+            sb.append("Coconut : ${fmtQty(kg)} Kg x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
         }
         if (onionItems.isNotEmpty()) {
             val kg = onionItems.sumOf { it.kgs }
             val rt = onionItems.last().rate
             val amt = onionItems.sumOf { it.amount }
-            sb.append("வெங்காயம் : ${fmtQty(kg)} x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
+            sb.append("Onion   : ${fmtQty(kg)} Kg x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
+        }
+        if (tomatoItems.isNotEmpty()) {
+            val kg = tomatoItems.sumOf { it.kgs }
+            val rt = tomatoItems.last().rate
+            val amt = tomatoItems.sumOf { it.amount }
+            sb.append("Tomato  : ${fmtQty(kg)} Kg x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
         }
         sb.append("$line\n")
-        sb.append("பழைய பாக்கி (Op): Rs. ${fmt(openingBalance)}\n")
-        sb.append("இன்றைய மொத்தம்  : Rs. ${fmt(todaySalesTotal)}\n")
+        sb.append("Sub Total       : Rs. ${fmt(todaySalesTotal)}\n")
+        sb.append("Opening Balance : Rs. ${fmt(openingBalance)}\n")
 
         val totalPay = todayPaidCash + todayPaidGpay + todayReceipts
-        if (totalPay > 0.0) sb.append("வரவு / Payment  : -Rs. ${fmt(totalPay)}\n")
-        if (todayDiscount > 0.0) sb.append("தள்ளுபடி / Disc : -Rs. ${fmt(todayDiscount)}\n")
+        if (totalPay > 0.0) sb.append("Paid (Cash/GPay): -Rs. ${fmt(totalPay)}\n")
+        if (todayDiscount > 0.0) sb.append("Discount        : -Rs. ${fmt(todayDiscount)}\n")
 
         sb.append("$line\n")
-        sb.append("Rs. மொத்த பாக்கி : Rs. ${fmt(closingBalance)}\n")
+        sb.append("Closing Balance : Rs. ${fmt(closingBalance)}\n")
         sb.append("$line\n")
+        sb.append("Thank you for your business!\n")
 
         formattedTextBill = sb.toString()
     }
 
     /**
-     * Common drawing function used by both PDF and Image (Bitmap) export
-     * so both look identical to the A. திசை ஈஸ்வரன் paper bill.
+     * Common drawing function used by both PDF and High-Res Image (JPG) export.
      */
     private fun drawAteBill(canvas: Canvas, width: Int, height: Int) {
         val maroon = Color.parseColor("#7A1228")
@@ -480,8 +492,9 @@ class CustomerBillShareActivity : AppCompatActivity() {
             style = Paint.Style.STROKE
         }
         val centerBoldTitle = Paint().apply {
-            textSize = 20f
+            textSize = 26f
             isFakeBoldText = true
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             color = maroon
             textAlign = Paint.Align.CENTER
         }
@@ -491,11 +504,11 @@ class CustomerBillShareActivity : AppCompatActivity() {
             color = maroon
             textAlign = Paint.Align.CENTER
         }
-        val rightMaroon = Paint().apply {
+        val centerDarkSmall = Paint().apply {
             textSize = 9.5f
             isFakeBoldText = true
-            color = maroon
-            textAlign = Paint.Align.RIGHT
+            color = inkDark
+            textAlign = Paint.Align.CENTER
         }
         val leftMaroonBold = Paint().apply {
             textSize = 11f
@@ -514,77 +527,71 @@ class CustomerBillShareActivity : AppCompatActivity() {
             textAlign = Paint.Align.RIGHT
         }
 
-        // Header Top
-        canvas.drawText("ஸ்ரீ அங்காள பரமேஸ்வரி துணை", 190f, 24f, Paint().apply {
-            textSize = 8.5f
-            isFakeBoldText = true
-            color = maroon
-            textAlign = Paint.Align.CENTER
-        })
-        canvas.drawText("G.Pay: 9841666651", width - 16f, 24f, rightMaroon)
-        canvas.drawText("Cell: 9840457613", width - 16f, 36f, rightMaroon)
+        // ===== CENTER ALIGNED HEADER =====
+        val centerX = width / 2f
+        canvas.drawText("INVOICE", centerX, 20f, centerDarkSmall)
+        canvas.drawText("A. THISAI ESWARAN", centerX, 48f, centerBoldTitle)
+        canvas.drawText("Tomato, Coconut, Onion Wholesale Merchant", centerX, 64f, centerMaroon)
+        canvas.drawText("Shop No. M38, B98, Periyar Market, Koyambedu, Chennai - 107", centerX, 78f, centerMaroon)
+        canvas.drawText("Cell: 9840457613  |  G.Pay: 9841666651", centerX, 92f, centerDarkSmall)
+        canvas.drawLine(16f, 100f, width - 16f, 100f, thinLine)
 
-        // Shop Title
-        canvas.drawText("A. திசை ஈஸ்வரன்", width / 2f, 60f, centerBoldTitle)
-        canvas.drawText("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்", width / 2f, 75f, centerMaroon)
-        canvas.drawText("A.T.E. நெ. M38, B98, பெரியார் மார்க்கெட், கோயம்பேடு, சென்னை-107.", width / 2f, 90f, centerMaroon)
-
-        // Bill No & Date
-        canvas.drawText("எண்.", 16f, 118f, leftMaroonBold)
-        canvas.drawText(billNoDisplay, 56f, 118f, Paint().apply {
-            textSize = 16f
+        // ===== BILL NO & DATE =====
+        canvas.drawText("Invoice No:", 16f, 118f, leftMaroonBold)
+        canvas.drawText(billNoDisplay, 82f, 118f, Paint().apply {
+            textSize = 14f
             isFakeBoldText = true
             color = inkDark
         })
-        canvas.drawText("தேதி : $selectedDateStr", width - 18f, 118f, Paint().apply {
+        canvas.drawText("Date: $selectedDateStr", width - 18f, 118f, Paint().apply {
             textSize = 11.5f
             isFakeBoldText = true
             color = maroon
             textAlign = Paint.Align.RIGHT
         })
 
-        // Name with line
-        canvas.drawText("பெயர்: $currentCustomer", 16f, 144f, leftDarkBold)
+        // Customer Name with line
+        canvas.drawText("Customer: $currentCustomer", 16f, 144f, leftDarkBold)
         canvas.drawLine(16f, 148f, width - 16f, 148f, thinLine)
 
         // Table Columns
         val xL = 16f
-        val xNo = 50f
+        val xNo = 46f
         val xItem = 148f
-        val xKg = 208f
-        val xRate = 266f
+        val xKg = 212f
+        val xRate = 270f
         val xR = width - 16f
 
         val tTop = 158f
         val tHeadBot = 182f
-        val tOnionBot = 334f
+        val tRowsBot = 334f
         val tRsBot = 362f
 
         // Horizontal lines
         canvas.drawLine(xL, tTop, xR, tTop, maroonLine)
         canvas.drawLine(xL, tHeadBot, xR, tHeadBot, maroonLine)
-        canvas.drawLine(xL, tOnionBot, xR, tOnionBot, maroonLine)
+        canvas.drawLine(xL, tRowsBot, xR, tRowsBot, maroonLine)
         canvas.drawLine(xItem, tRsBot, xR, tRsBot, maroonLine)
 
         // Vertical lines
-        canvas.drawLine(xL, tTop, xL, tOnionBot, maroonLine)
-        canvas.drawLine(xNo, tTop, xNo, tOnionBot, maroonLine)
+        canvas.drawLine(xL, tTop, xL, tRowsBot, maroonLine)
+        canvas.drawLine(xNo, tTop, xNo, tRowsBot, maroonLine)
         canvas.drawLine(xItem, tTop, xItem, tRsBot, maroonLine)
-        canvas.drawLine(xKg, tTop, xKg, tOnionBot, maroonLine)
-        canvas.drawLine(xRate, tTop, xRate, tOnionBot, maroonLine)
+        canvas.drawLine(xKg, tTop, xKg, tRowsBot, maroonLine)
+        canvas.drawLine(xRate, tTop, xRate, tRowsBot, maroonLine)
         canvas.drawLine(xR, tTop, xR, tRsBot, maroonLine)
 
         // Header Labels
-        canvas.drawText("எண்.", 21f, 174f, leftMaroonBold)
-        canvas.drawText("பொருள்", 76f, 174f, leftMaroonBold)
-        canvas.drawText("கிலோ", 160f, 174f, leftMaroonBold)
-        canvas.drawText("விலை", 218f, 174f, leftMaroonBold)
-        canvas.drawText("ரூபாய்", 296f, 174f, leftMaroonBold)
+        canvas.drawText("S.No", 19f, 174f, leftMaroonBold)
+        canvas.drawText("Item", 80f, 174f, leftMaroonBold)
+        canvas.drawText("Qty (Kg)", 156f, 174f, leftMaroonBold)
+        canvas.drawText("Rate", 226f, 174f, leftMaroonBold)
+        canvas.drawText("Amount", 296f, 174f, leftMaroonBold)
 
-        // Fixed Row 1: தேங்காய்
+        // Row 1: Coconut
         val coconutItems = billItems.filter { isCoconut(it.itemName) }
-        canvas.drawText("தேங்காய்", 58f, 224f, Paint().apply {
-            textSize = 14f
+        canvas.drawText("Coconut", 56f, 214f, Paint().apply {
+            textSize = 13.5f
             isFakeBoldText = true
             color = maroon
         })
@@ -592,16 +599,16 @@ class CustomerBillShareActivity : AppCompatActivity() {
             val cKg = coconutItems.sumOf { it.kgs }
             val cRt = coconutItems.last().rate
             val cAmt = coconutItems.sumOf { it.amount }
-            canvas.drawText("1", 28f, 224f, leftDarkBold)
-            if (cKg > 0.0) canvas.drawText(fmtQty(cKg), xKg - 6f, 224f, rightDarkBold)
-            if (cRt > 0.0) canvas.drawText(fmtQty(cRt), xRate - 6f, 224f, rightDarkBold)
-            canvas.drawText(fmt(cAmt), xR - 6f, 224f, rightDarkBold)
+            canvas.drawText("1", 26f, 214f, leftDarkBold)
+            if (cKg > 0.0) canvas.drawText(fmtQty(cKg), xKg - 6f, 214f, rightDarkBold)
+            if (cRt > 0.0) canvas.drawText(fmtQty(cRt), xRate - 6f, 214f, rightDarkBold)
+            canvas.drawText(fmt(cAmt), xR - 6f, 214f, rightDarkBold)
         }
 
-        // Fixed Row 2: வெங்காயம்
+        // Row 2: Onion
         val onionItems = billItems.filter { isOnion(it.itemName) }
-        canvas.drawText("வெங்காயம்", 58f, 300f, Paint().apply {
-            textSize = 14f
+        canvas.drawText("Onion", 56f, 264f, Paint().apply {
+            textSize = 13.5f
             isFakeBoldText = true
             color = maroon
         })
@@ -609,13 +616,31 @@ class CustomerBillShareActivity : AppCompatActivity() {
             val oKg = onionItems.sumOf { it.kgs }
             val oRt = onionItems.last().rate
             val oAmt = onionItems.sumOf { it.amount }
-            canvas.drawText(if (coconutItems.isNotEmpty()) "2" else "1", 28f, 300f, leftDarkBold)
-            if (oKg > 0.0) canvas.drawText(fmtQty(oKg), xKg - 6f, 300f, rightDarkBold)
-            if (oRt > 0.0) canvas.drawText(fmtQty(oRt), xRate - 6f, 300f, rightDarkBold)
-            canvas.drawText(fmt(oAmt), xR - 6f, 300f, rightDarkBold)
+            canvas.drawText(if (coconutItems.isNotEmpty()) "2" else "1", 26f, 264f, leftDarkBold)
+            if (oKg > 0.0) canvas.drawText(fmtQty(oKg), xKg - 6f, 264f, rightDarkBold)
+            if (oRt > 0.0) canvas.drawText(fmtQty(oRt), xRate - 6f, 264f, rightDarkBold)
+            canvas.drawText(fmt(oAmt), xR - 6f, 264f, rightDarkBold)
         }
 
-        // Total Rs. Box
+        // Row 3: Tomato
+        val tomatoItems = billItems.filter { isTomato(it.itemName) }
+        canvas.drawText("Tomato", 56f, 314f, Paint().apply {
+            textSize = 13.5f
+            isFakeBoldText = true
+            color = maroon
+        })
+        if (tomatoItems.isNotEmpty()) {
+            val tKg = tomatoItems.sumOf { it.kgs }
+            val tRt = tomatoItems.last().rate
+            val tAmt = tomatoItems.sumOf { it.amount }
+            val sNo = listOf(coconutItems.isNotEmpty(), onionItems.isNotEmpty()).count { it } + 1
+            canvas.drawText("$sNo", 26f, 314f, leftDarkBold)
+            if (tKg > 0.0) canvas.drawText(fmtQty(tKg), xKg - 6f, 314f, rightDarkBold)
+            if (tRt > 0.0) canvas.drawText(fmtQty(tRt), xRate - 6f, 314f, rightDarkBold)
+            canvas.drawText(fmt(tAmt), xR - 6f, 314f, rightDarkBold)
+        }
+
+        // Sub Total Rs. Box
         canvas.drawText("Rs.", xItem + 12f, 353f, Paint().apply {
             textSize = 13f
             isFakeBoldText = true
@@ -633,36 +658,48 @@ class CustomerBillShareActivity : AppCompatActivity() {
             })
         }
 
-        // Bottom Ledger Summary (Opening, Payment, Discount, Closing)
+        // Bottom Ledger Summary
         var sy = 388f
-        val sLabel = Paint().apply { textSize = 10f; isFakeBoldText = true; color = maroon }
-        val sVal = Paint().apply { textSize = 10f; isFakeBoldText = true; color = inkDark; textAlign = Paint.Align.RIGHT }
+        val sLabel = Paint().apply { textSize = 10.5f; isFakeBoldText = true; color = maroon }
+        val sVal = Paint().apply { textSize = 10.5f; isFakeBoldText = true; color = inkDark; textAlign = Paint.Align.RIGHT }
 
-        canvas.drawText("பழைய பாக்கி (Opening):", 18f, sy, sLabel)
+        canvas.drawText("Opening Balance:", 18f, sy, sLabel)
         canvas.drawText("Rs. ${fmt(openingBalance)}", xR - 4f, sy, sVal)
         sy += 16f
 
         if (totalPay > 0.0) {
-            canvas.drawText("வரவு / Payment:", 18f, sy, sLabel)
+            canvas.drawText("Paid (Cash / G.Pay):", 18f, sy, sLabel)
             canvas.drawText("-Rs. ${fmt(totalPay)}", xR - 4f, sy, sVal)
             sy += 16f
         }
         if (todayDiscount > 0.0) {
-            canvas.drawText("தள்ளுபடி / Discount:", 18f, sy, sLabel)
+            canvas.drawText("Discount:", 18f, sy, sLabel)
             canvas.drawText("-Rs. ${fmt(todayDiscount)}", xR - 4f, sy, sVal)
             sy += 16f
         }
 
         canvas.drawLine(16f, sy - 6f, xR, sy - 6f, maroonLine)
         sy += 12f
-        canvas.drawText("மொத்த பாக்கி (Closing):", 18f, sy, leftMaroonBold)
+        canvas.drawText("CLOSING BALANCE:", 18f, sy, leftMaroonBold)
         canvas.drawText("Rs. ${fmt(closingBalance)}", xR - 4f, sy, rightDarkBold)
+
+        // Footer
+        canvas.drawText("Thank you for your business!", 18f, height - 18f, Paint().apply {
+            textSize = 8.5f
+            color = inkDark
+        })
+        canvas.drawText("For A. Thisai Eswaran", xR - 4f, height - 18f, Paint().apply {
+            textSize = 9f
+            isFakeBoldText = true
+            color = maroon
+            textAlign = Paint.Align.RIGHT
+        })
     }
 
     private fun createHighResBillBitmap(): Bitmap {
         val baseWidth = 380
-        val baseHeight = 470
-        val scale = 3f // High resolution (1140 x 1410) for crisp text on WhatsApp & Gmail
+        val baseHeight = 490
+        val scale = 3f
         val bitmap = Bitmap.createBitmap(
             (baseWidth * scale).toInt(),
             (baseHeight * scale).toInt(),
@@ -748,11 +785,11 @@ class CustomerBillShareActivity : AppCompatActivity() {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/jpeg"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "A.T.E. Bill - $currentCustomer ($selectedDateStr)")
-                putExtra(Intent.EXTRA_TEXT, "Bill for $currentCustomer dated $selectedDateStr")
+                putExtra(Intent.EXTRA_SUBJECT, "A. Thisai Eswaran Invoice - $currentCustomer ($selectedDateStr)")
+                putExtra(Intent.EXTRA_TEXT, "Invoice for $currentCustomer dated $selectedDateStr")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(shareIntent, "Share Bill Image (WhatsApp / Gmail)"))
+            startActivity(Intent.createChooser(shareIntent, "Share Invoice Image (WhatsApp / Gmail)"))
         } catch (e: Exception) {
             Toast.makeText(this, "Share Error: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -771,14 +808,14 @@ class CustomerBillShareActivity : AppCompatActivity() {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, formattedTextBill)
             }
-            startActivity(Intent.createChooser(fallback, "Share Bill"))
+            startActivity(Intent.createChooser(fallback, "Share Invoice"))
         }
     }
 
     private fun shareAtePdfWhatsApp() {
         try {
             val width = 380
-            val height = 470
+            val height = 490
             val pdfDoc = PdfDocument()
             val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
             val page = pdfDoc.startPage(pageInfo)
@@ -805,7 +842,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(fallback, "Share Bill PDF"))
+                startActivity(Intent.createChooser(fallback, "Share Invoice PDF"))
             }
         } catch (e: Exception) {
             Toast.makeText(this, "PDF Error: ${e.message}", Toast.LENGTH_LONG).show()
