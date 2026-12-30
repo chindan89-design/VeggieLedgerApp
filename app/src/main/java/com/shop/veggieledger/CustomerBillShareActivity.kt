@@ -66,7 +66,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = "Thermal Bill (A.T.E.)"
+        supportActionBar?.title = "A.T.E. Bill (WhatsApp)"
 
         val cal = Calendar.getInstance()
         selectedDateStr = sdf.format(cal.time)
@@ -107,10 +107,10 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         card.addView(TextView(this).apply {
-            text = "A. திசை ஈஸ்வரன் - பில் (WHATSAPP)"
-            textSize = 15f
+            text = "A. திசை ஈஸ்வரன் - பில்"
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#047857"))
+            setTextColor(Color.parseColor("#7A1228"))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 10)
         })
@@ -134,7 +134,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
 
         val btnSubmit = Button(this).apply {
             text = "SUBMIT"
-            setBackgroundColor(Color.parseColor("#1D4ED8"))
+            setBackgroundColor(Color.parseColor("#7A1228"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
@@ -150,7 +150,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         // Preview Card
         val previewCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(Color.WHITE, "#334155")
+            background = cardBg(Color.WHITE, "#7A1228")
             setPadding(18, 16, 18, 16)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -161,7 +161,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         tvPreview = TextView(this).apply {
             text = "தேதி & கஸ்டமர் பெயரைத் தேர்வு செய்து SUBMIT அழுத்தவும்."
             textSize = 12.5f
-            setTextColor(Color.BLACK)
+            setTextColor(Color.parseColor("#2B0A12"))
             typeface = Typeface.MONOSPACE
             gravity = Gravity.START
         }
@@ -184,12 +184,12 @@ class CustomerBillShareActivity : AppCompatActivity() {
         main.addView(btnWhatsAppText)
 
         btnWhatsAppPdf = Button(this).apply {
-            text = "🧾 SHARE BILL PDF ON WHATSAPP"
-            setBackgroundColor(Color.parseColor("#0F766E"))
+            text = "🧾 SHARE A.T.E. BILL PDF ON WHATSAPP"
+            setBackgroundColor(Color.parseColor("#7A1228"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             isEnabled = false
-            setOnClickListener { shareThermalPdfWhatsApp() }
+            setOnClickListener { shareAtePdfWhatsApp() }
         }
         main.addView(btnWhatsAppPdf)
 
@@ -267,13 +267,12 @@ class CustomerBillShareActivity : AppCompatActivity() {
         return if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.US, "%.2f", v)
     }
 
-    private fun toTamilItem(name: String): String {
-        return when {
-            name.contains("coconut", ignoreCase = true) -> "தேங்காய்"
-            name.contains("onion", ignoreCase = true) -> "வெங்காயம்"
-            name.contains("tomato", ignoreCase = true) -> "தக்காளி"
-            else -> name
-        }
+    private fun isCoconut(name: String): Boolean {
+        return name.contains("coconut", ignoreCase = true) || name.contains("தேங்காய்")
+    }
+
+    private fun isOnion(name: String): Boolean {
+        return name.contains("onion", ignoreCase = true) || name.contains("வெங்காயம்")
     }
 
     private fun generateThermalBill() {
@@ -328,11 +327,11 @@ class CustomerBillShareActivity : AppCompatActivity() {
                     val bNo = safeString(d, "billNo")
                     if (bNo.isNotEmpty()) billNos.add(bNo)
 
-                    val rawItem = safeString(d, "itemName").ifEmpty { "Item" }
+                    val rawItem = safeString(d, "itemName").ifEmpty { "தேங்காய்" }
                     val qty = safeDouble(d, "qtyKgs").let { if (it > 0.0) it else safeDouble(d, "kgs") }
                     val rt = safeDouble(d, "rate")
 
-                    billItems.add(BillItem(bNo, toTamilItem(rawItem), qty, rt, saleAmt))
+                    billItems.add(BillItem(bNo, rawItem, qty, rt, saleAmt))
                     todaySalesTotal += saleAmt
                     todayPaidCash += cashPaid
                     todayPaidGpay += gpayPaid
@@ -377,38 +376,41 @@ class CustomerBillShareActivity : AppCompatActivity() {
     private fun buildFormattedThermalText() {
         val sb = StringBuilder()
         val line = "--------------------------------"
-        sb.append("     A. திசை ஈஸ்வரன் (A.T.E.)\n")
-        sb.append("   தக்காளி, தேங்காய், வெங்காயம்\n")
-        sb.append("     கோயம்பேடு, சென்னை-107\n")
-        sb.append("  G.Pay: 9841666651 | 9840457613\n")
+        sb.append("   ஸ்ரீ அங்காள பரமேஸ்வரி துணை\n")
+        sb.append("        A. திசை ஈஸ்வரன்\n")
+        sb.append("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்\n")
+        sb.append("A.T.E. நெ.M38, B98, கோயம்பேடு, சென்னை-107\n")
+        sb.append("G.Pay: 9841666651 | Cell: 9840457613\n")
         sb.append("$line\n")
-        sb.append("எண்: $billNoDisplay   தேதி: $selectedDateStr\n")
+        sb.append("எண்: $billNoDisplay    தேதி: $selectedDateStr\n")
         sb.append("பெயர்: $currentCustomer\n")
         sb.append("$line\n")
-        sb.append("பழைய பாக்கி (Op): Rs. ${fmt(openingBalance)}\n")
-        sb.append("$line\n")
 
-        if (billItems.isNotEmpty()) {
-            for ((idx, item) in billItems.withIndex()) {
-                val qtyTxt = if (item.kgs > 0.0) "${fmtQty(item.kgs)} x ${fmtQty(item.rate)}" else ""
-                sb.append("${idx + 1}. ${item.itemName} $qtyTxt = Rs. ${fmt(item.amount)}\n")
-            }
-            sb.append("இன்றைய மொத்தம்: Rs. ${fmt(todaySalesTotal)}\n")
-            sb.append("$line\n")
+        val coconutItems = billItems.filter { isCoconut(it.itemName) }
+        val onionItems = billItems.filter { isOnion(it.itemName) }
+
+        if (coconutItems.isNotEmpty()) {
+            val kg = coconutItems.sumOf { it.kgs }
+            val rt = coconutItems.last().rate
+            val amt = coconutItems.sumOf { it.amount }
+            sb.append("தேங்காய்  : ${fmtQty(kg)} x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
         }
+        if (onionItems.isNotEmpty()) {
+            val kg = onionItems.sumOf { it.kgs }
+            val rt = onionItems.last().rate
+            val amt = onionItems.sumOf { it.amount }
+            sb.append("வெங்காயம் : ${fmtQty(kg)} x ${fmtQty(rt)} = Rs. ${fmt(amt)}\n")
+        }
+        sb.append("$line\n")
+        sb.append("பழைய பாக்கி (Op): Rs. ${fmt(openingBalance)}\n")
+        sb.append("இன்றைய மொத்தம்  : Rs. ${fmt(todaySalesTotal)}\n")
 
         val totalPay = todayPaidCash + todayPaidGpay + todayReceipts
-        if (todayPaidCash > 0.0) sb.append("Cash Paid : -Rs. ${fmt(todayPaidCash)}\n")
-        if (todayPaidGpay > 0.0) sb.append("GPay Paid : -Rs. ${fmt(todayPaidGpay)}\n")
-        if (todayReceipts > 0.0) sb.append("Receipt   : -Rs. ${fmt(todayReceipts)}\n")
-        if (totalPay > 0.0) sb.append("மொத்த வரவு: -Rs. ${fmt(totalPay)}\n")
-        if (todayDiscount > 0.0) sb.append("Discount  : -Rs. ${fmt(todayDiscount)}\n")
+        if (totalPay > 0.0) sb.append("வரவு / Payment  : -Rs. ${fmt(totalPay)}\n")
+        if (todayDiscount > 0.0) sb.append("தள்ளுபடி / Disc : -Rs. ${fmt(todayDiscount)}\n")
 
-        if (totalPay == 0.0 && todaySalesTotal > 0.0) {
-            sb.append("CR (Credit Bill)\n")
-        }
         sb.append("$line\n")
-        sb.append("மீதி (Closing): Rs. ${fmt(closingBalance)}\n")
+        sb.append("Rs. மொத்த பாக்கி : Rs. ${fmt(closingBalance)}\n")
         sb.append("$line\n")
 
         formattedTextBill = sb.toString()
@@ -431,158 +433,212 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
     }
 
-    private fun shareThermalPdfWhatsApp() {
+    private fun shareAtePdfWhatsApp() {
         try {
-            // Exact receipt-style PDF (320pt width with boxed table)
-            val width = 320
-            val extraRows = billItems.size.coerceAtLeast(2)
-            val height = 340 + (extraRows * 26)
+            val maroon = Color.parseColor("#7A1228")
+            val inkDark = Color.parseColor("#1E293B")
+
+            val width = 380
+            val height = 470
 
             val pdfDoc = PdfDocument()
             val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
             val page = pdfDoc.startPage(pageInfo)
             val canvas = page.canvas
 
-            val centerBold = Paint().apply {
-                textSize = 14f
-                isFakeBoldText = true
-                color = Color.BLACK
-                textAlign = Paint.Align.CENTER
-            }
-            val centerSmall = Paint().apply {
-                textSize = 8.5f
-                color = Color.BLACK
-                textAlign = Paint.Align.CENTER
-            }
-            val rightSmall = Paint().apply {
-                textSize = 8f
-                color = Color.BLACK
-                textAlign = Paint.Align.RIGHT
-            }
-            val textPaint = Paint().apply {
-                textSize = 9.5f
-                color = Color.BLACK
-            }
-            val boldPaint = Paint().apply {
-                textSize = 9.5f
-                isFakeBoldText = true
-                color = Color.BLACK
-            }
-            val rightBold = Paint().apply {
-                textSize = 10f
-                isFakeBoldText = true
-                color = Color.BLACK
-                textAlign = Paint.Align.RIGHT
-            }
-            val rightText = Paint().apply {
-                textSize = 9.5f
-                color = Color.BLACK
-                textAlign = Paint.Align.RIGHT
-            }
-            val borderPaint = Paint().apply {
-                color = Color.BLACK
-                strokeWidth = 1f
+            // Soft paper background tint
+            val bgPaint = Paint().apply { color = Color.parseColor("#FAF6F7") }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+
+            val maroonLine = Paint().apply {
+                color = maroon
+                strokeWidth = 1.6f
                 style = Paint.Style.STROKE
             }
-
-            // Outer Border
-            canvas.drawRect(8f, 8f, (width - 8).toFloat(), (height - 8).toFloat(), borderPaint)
-
-            // Header
-            canvas.drawText("G.Pay: 9841666651", (width - 14).toFloat(), 22f, rightSmall)
-            canvas.drawText("Cell: 9840457613", (width - 14).toFloat(), 32f, rightSmall)
-
-            canvas.drawText("A. திசை ஈஸ்வரன்", width / 2f, 52f, centerBold)
-            canvas.drawText("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்", width / 2f, 65f, centerSmall)
-            canvas.drawText("A.T.E. பெரியார் மார்க்கெட், கோயம்பேடு, சென்னை-107.", width / 2f, 77f, centerSmall)
-
-            // Bill No & Date
-            canvas.drawText("எண்: $billNoDisplay", 16f, 98f, boldPaint)
-            canvas.drawText("தேதி: $selectedDateStr", (width - 16).toFloat(), 98f, rightBold)
-            canvas.drawText("பெயர்: $currentCustomer", 16f, 114f, boldPaint)
-
-            // Table Columns
-            val tableTop = 124f
-            val xLeft = 12f
-            val xNo = 38f
-            val xItem = 148f
-            val xKg = 198f
-            val xRate = 240f
-            val xRight = (width - 12).toFloat()
-
-            // Header row
-            val headerBottom = tableTop + 20f
-            canvas.drawLine(xLeft, tableTop, xRight, tableTop, borderPaint)
-            canvas.drawLine(xLeft, headerBottom, xRight, headerBottom, borderPaint)
-
-            canvas.drawText("எண்", 16f, tableTop + 14f, boldPaint)
-            canvas.drawText("பொருள்", 68f, tableTop + 14f, boldPaint)
-            canvas.drawText("கிலோ", 156f, tableTop + 14f, boldPaint)
-            canvas.drawText("விலை", 204f, tableTop + 14f, boldPaint)
-            canvas.drawText("ரூபாய்", 254f, tableTop + 14f, boldPaint)
-
-            // Item rows
-            var y = headerBottom + 18f
-            if (billItems.isEmpty()) {
-                canvas.drawText("-", 20f, y, textPaint)
-                canvas.drawText("தேங்காய் / வெங்காயம்", 44f, y, textPaint)
-                y += 24f
-            } else {
-                for ((idx, item) in billItems.withIndex()) {
-                    canvas.drawText("${idx + 1}", 19f, y, textPaint)
-                    canvas.drawText(item.itemName.take(14), 44f, y, boldPaint)
-                    if (item.kgs > 0.0) canvas.drawText(fmtQty(item.kgs), xKg - 4f, y, rightText)
-                    if (item.rate > 0.0) canvas.drawText(fmtQty(item.rate), xRate - 4f, y, rightText)
-                    canvas.drawText(fmt(item.amount), xRight - 4f, y, rightBold)
-                    y += 22f
-                }
+            val thinLine = Paint().apply {
+                color = maroon
+                strokeWidth = 1.0f
+                style = Paint.Style.STROKE
+            }
+            val centerBoldTitle = Paint().apply {
+                textSize = 20f
+                isFakeBoldText = true
+                color = maroon
+                textAlign = Paint.Align.CENTER
+            }
+            val centerMaroon = Paint().apply {
+                textSize = 9.5f
+                isFakeBoldText = true
+                color = maroon
+                textAlign = Paint.Align.CENTER
+            }
+            val rightMaroon = Paint().apply {
+                textSize = 9.5f
+                isFakeBoldText = true
+                color = maroon
+                textAlign = Paint.Align.RIGHT
+            }
+            val leftMaroonBold = Paint().apply {
+                textSize = 11f
+                isFakeBoldText = true
+                color = maroon
+            }
+            val leftDarkBold = Paint().apply {
+                textSize = 12f
+                isFakeBoldText = true
+                color = inkDark
+            }
+            val rightDarkBold = Paint().apply {
+                textSize = 12f
+                isFakeBoldText = true
+                color = inkDark
+                textAlign = Paint.Align.RIGHT
             }
 
-            // Leave a clean row for CR mark like the paper bill
+            // Header Top
+            canvas.drawText("ஸ்ரீ அங்காள பரமேஸ்வரி துணை", 190f, 24f, Paint().apply {
+                textSize = 8.5f
+                isFakeBoldText = true
+                color = maroon
+                textAlign = Paint.Align.CENTER
+            })
+            canvas.drawText("G.Pay: 9841666651", width - 16f, 24f, rightMaroon)
+            canvas.drawText("Cell: 9840457613", width - 16f, 36f, rightMaroon)
+
+            // Shop Title
+            canvas.drawText("A. திசை ஈஸ்வரன்", width / 2f, 60f, centerBoldTitle)
+            canvas.drawText("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்", width / 2f, 75f, centerMaroon)
+            canvas.drawText("A.T.E. நெ. M38, B98, பெரியார் மார்க்கெட், கோயம்பேடு, சென்னை-107.", width / 2f, 90f, centerMaroon)
+
+            // Bill No & Date
+            canvas.drawText("எண்.", 16f, 118f, leftMaroonBold)
+            canvas.drawText(billNoDisplay, 56f, 118f, Paint().apply {
+                textSize = 16f
+                isFakeBoldText = true
+                color = inkDark
+            })
+            canvas.drawText("தேதி : $selectedDateStr", width - 18f, 118f, Paint().apply {
+                textSize = 11.5f
+                isFakeBoldText = true
+                color = maroon
+                textAlign = Paint.Align.RIGHT
+            })
+
+            // Name with dotted line
+            canvas.drawText("பெயர்: $currentCustomer", 16f, 144f, leftDarkBold)
+            canvas.drawLine(16f, 148f, width - 16f, 148f, thinLine)
+
+            // Table Columns
+            val xL = 16f
+            val xNo = 50f
+            val xItem = 148f
+            val xKg = 208f
+            val xRate = 266f
+            val xR = width - 16f
+
+            val tTop = 158f
+            val tHeadBot = 182f
+            val tCocoBot = 258f
+            val tOnionBot = 334f
+            val tRsBot = 362f
+
+            // Horizontal lines
+            canvas.drawLine(xL, tTop, xR, tTop, maroonLine)
+            canvas.drawLine(xL, tHeadBot, xR, tHeadBot, maroonLine)
+            canvas.drawLine(xL, tOnionBot, xR, tOnionBot, maroonLine)
+            canvas.drawLine(xItem, tRsBot, xR, tRsBot, maroonLine)
+
+            // Vertical lines
+            canvas.drawLine(xL, tTop, xL, tOnionBot, maroonLine)
+            canvas.drawLine(xNo, tTop, xNo, tOnionBot, maroonLine)
+            canvas.drawLine(xItem, tTop, xItem, tRsBot, maroonLine)
+            canvas.drawLine(xKg, tTop, xKg, tOnionBot, maroonLine)
+            canvas.drawLine(xRate, tTop, xRate, tOnionBot, maroonLine)
+            canvas.drawLine(xR, tTop, xR, tRsBot, maroonLine)
+
+            // Header Labels
+            canvas.drawText("எண்.", 21f, 174f, leftMaroonBold)
+            canvas.drawText("பொருள்", 76f, 174f, leftMaroonBold)
+            canvas.drawText("கிலோ", 160f, 174f, leftMaroonBold)
+            canvas.drawText("விலை", 218f, 174f, leftMaroonBold)
+            canvas.drawText("ரூபாய்", 296f, 174f, leftMaroonBold)
+
+            // Fixed Row 1: தேங்காய்
+            val coconutItems = billItems.filter { isCoconut(it.itemName) }
+            canvas.drawText("தேங்காய்", 58f, 224f, Paint().apply {
+                textSize = 14f
+                isFakeBoldText = true
+                color = maroon
+            })
+            if (coconutItems.isNotEmpty()) {
+                val cKg = coconutItems.sumOf { it.kgs }
+                val cRt = coconutItems.last().rate
+                val cAmt = coconutItems.sumOf { it.amount }
+                canvas.drawText("1", 28f, 224f, leftDarkBold)
+                if (cKg > 0.0) canvas.drawText(fmtQty(cKg), xKg - 6f, 224f, rightDarkBold)
+                if (cRt > 0.0) canvas.drawText(fmtQty(cRt), xRate - 6f, 224f, rightDarkBold)
+                canvas.drawText(fmt(cAmt), xR - 6f, 224f, rightDarkBold)
+            }
+
+            // Fixed Row 2: வெங்காயம்
+            val onionItems = billItems.filter { isOnion(it.itemName) }
+            canvas.drawText("வெங்காயம்", 58f, 300f, Paint().apply {
+                textSize = 14f
+                isFakeBoldText = true
+                color = maroon
+            })
+            if (onionItems.isNotEmpty()) {
+                val oKg = onionItems.sumOf { it.kgs }
+                val oRt = onionItems.last().rate
+                val oAmt = onionItems.sumOf { it.amount }
+                canvas.drawText(if (coconutItems.isNotEmpty()) "2" else "1", 28f, 300f, leftDarkBold)
+                if (oKg > 0.0) canvas.drawText(fmtQty(oKg), xKg - 6f, 300f, rightDarkBold)
+                if (oRt > 0.0) canvas.drawText(fmtQty(oRt), xRate - 6f, 300f, rightDarkBold)
+                canvas.drawText(fmt(oAmt), xR - 6f, 300f, rightDarkBold)
+            }
+
+            // Total Rs. Box
+            canvas.drawText("Rs.", xItem + 12f, 353f, Paint().apply {
+                textSize = 13f
+                isFakeBoldText = true
+                color = maroon
+            })
+            canvas.drawText(fmt(todaySalesTotal), xR - 6f, 353f, rightDarkBold)
+
+            // CR mark if credit
             val totalPay = todayPaidCash + todayPaidGpay + todayReceipts
-            val tableBottom = y + 12f
             if (totalPay == 0.0 && todaySalesTotal > 0.0) {
-                canvas.drawText("CR", 60f, tableBottom - 6f, Paint().apply {
-                    textSize = 14f
+                canvas.drawText("CR", 64f, 353f, Paint().apply {
+                    textSize = 15f
                     isFakeBoldText = true
-                    color = Color.BLACK
+                    color = inkDark
                 })
             }
 
-            // Vertical lines for table
-            canvas.drawLine(xLeft, tableTop, xLeft, tableBottom, borderPaint)
-            canvas.drawLine(xNo, tableTop, xNo, tableBottom, borderPaint)
-            canvas.drawLine(xItem, tableTop, xItem, tableBottom, borderPaint)
-            canvas.drawLine(xKg, tableTop, xKg, tableBottom, borderPaint)
-            canvas.drawLine(xRate, tableTop, xRate, tableBottom, borderPaint)
-            canvas.drawLine(xRight, tableTop, xRight, tableBottom, borderPaint)
-            canvas.drawLine(xLeft, tableBottom, xRight, tableBottom, borderPaint)
+            // Bottom Ledger Summary (Opening, Payment, Discount, Closing)
+            var sy = 388f
+            val sLabel = Paint().apply { textSize = 10f; isFakeBoldText = true; color = maroon }
+            val sVal = Paint().apply { textSize = 10f; isFakeBoldText = true; color = inkDark; textAlign = Paint.Align.RIGHT }
 
-            // Summary section below table
-            var sy = tableBottom + 18f
-            canvas.drawText("பழைய பாக்கி (Opening):", 16f, sy, textPaint)
-            canvas.drawText("Rs. ${fmt(openingBalance)}", xRight - 4f, sy, rightText)
-            sy += 16f
-
-            canvas.drawText("இன்றைய மொத்தம் (Today):", 16f, sy, boldPaint)
-            canvas.drawText("Rs. ${fmt(todaySalesTotal)}", xRight - 4f, sy, rightBold)
+            canvas.drawText("பழைய பாக்கி (Opening):", 18f, sy, sLabel)
+            canvas.drawText("Rs. ${fmt(openingBalance)}", xR - 4f, sy, sVal)
             sy += 16f
 
             if (totalPay > 0.0) {
-                canvas.drawText("வரவு / Payment:", 16f, sy, textPaint)
-                canvas.drawText("-Rs. ${fmt(totalPay)}", xRight - 4f, sy, rightText)
+                canvas.drawText("வரவு / Payment:", 18f, sy, sLabel)
+                canvas.drawText("-Rs. ${fmt(totalPay)}", xR - 4f, sy, sVal)
                 sy += 16f
             }
             if (todayDiscount > 0.0) {
-                canvas.drawText("தள்ளுபடி / Discount:", 16f, sy, textPaint)
-                canvas.drawText("-Rs. ${fmt(todayDiscount)}", xRight - 4f, sy, rightText)
+                canvas.drawText("தள்ளுபடி / Discount:", 18f, sy, sLabel)
+                canvas.drawText("-Rs. ${fmt(todayDiscount)}", xR - 4f, sy, sVal)
                 sy += 16f
             }
 
-            canvas.drawLine(xLeft, sy - 6f, xRight, sy - 6f, borderPaint)
+            canvas.drawLine(16f, sy - 6f, xR, sy - 6f, maroonLine)
             sy += 12f
-            canvas.drawText("Rs. மொத்த பாக்கி (Closing):", 16f, sy, boldPaint)
-            canvas.drawText("Rs. ${fmt(closingBalance)}", xRight - 4f, sy, rightBold)
+            canvas.drawText("மொத்த பாக்கி (Closing):", 18f, sy, leftMaroonBold)
+            canvas.drawText("Rs. ${fmt(closingBalance)}", xR - 4f, sy, rightDarkBold)
 
             pdfDoc.finishPage(page)
 
