@@ -45,12 +45,15 @@ class CustomerBillShareActivity : AppCompatActivity() {
     private val customerOpBalMap = HashMap<String, Double>()
 
     data class BillItem(
+        val billNo: String,
         val itemName: String,
-        val qtyInfo: String,
+        val kgs: Double,
+        val rate: Double,
         val amount: Double
     )
 
     private var currentCustomer = ""
+    private var billNoDisplay = ""
     private var openingBalance = 0.0
     private val billItems = ArrayList<BillItem>()
     private var todaySalesTotal = 0.0
@@ -63,7 +66,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        supportActionBar?.title = "Thermal Bill (WhatsApp)"
+        supportActionBar?.title = "Thermal Bill (A.T.E.)"
 
         val cal = Calendar.getInstance()
         selectedDateStr = sdf.format(cal.time)
@@ -104,7 +107,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         card.addView(TextView(this).apply {
-            text = "THERMAL BILL (WHATSAPP)"
+            text = "A. திசை ஈஸ்வரன் - பில் (WHATSAPP)"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#047857"))
@@ -112,7 +115,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 10)
         })
 
-        card.addView(label("Date *"))
+        card.addView(label("தேதி (Date) *"))
         etDate = EditText(this).apply {
             setText(selectedDateStr)
             isFocusable = false
@@ -123,7 +126,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
         card.addView(etDate)
 
-        card.addView(label("Customer Name *"))
+        card.addView(label("பெயர் (Customer Name) *"))
         spCustomer = Spinner(this).apply {
             setBackgroundResource(android.R.drawable.btn_dropdown)
         }
@@ -144,11 +147,11 @@ class CustomerBillShareActivity : AppCompatActivity() {
 
         main.addView(card)
 
-        // Thermal Receipt Preview Card
+        // Preview Card
         val previewCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg(Color.WHITE, "#334155")
-            setPadding(20, 18, 20, 18)
+            setPadding(18, 16, 18, 16)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -156,7 +159,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         tvPreview = TextView(this).apply {
-            text = "Select Date, Customer Name and tap SUBMIT."
+            text = "தேதி & கஸ்டமர் பெயரைத் தேர்வு செய்து SUBMIT அழுத்தவும்."
             textSize = 12.5f
             setTextColor(Color.BLACK)
             typeface = Typeface.MONOSPACE
@@ -181,7 +184,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         main.addView(btnWhatsAppText)
 
         btnWhatsAppPdf = Button(this).apply {
-            text = "🧾 SHARE THERMAL PDF ON WHATSAPP"
+            text = "🧾 SHARE BILL PDF ON WHATSAPP"
             setBackgroundColor(Color.parseColor("#0F766E"))
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -260,9 +263,17 @@ class CustomerBillShareActivity : AppCompatActivity() {
         return if (abs(v) < 0.005) "0.00" else String.format(Locale.US, "%.2f", v)
     }
 
-    private fun padLine(left: String, right: String, width: Int = 32): String {
-        val space = (width - left.length - right.length).coerceAtLeast(1)
-        return left + " ".repeat(space) + right
+    private fun fmtQty(v: Double): String {
+        return if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.US, "%.2f", v)
+    }
+
+    private fun toTamilItem(name: String): String {
+        return when {
+            name.contains("coconut", ignoreCase = true) -> "தேங்காய்"
+            name.contains("onion", ignoreCase = true) -> "வெங்காயம்"
+            name.contains("tomato", ignoreCase = true) -> "தக்காளி"
+            else -> name
+        }
     }
 
     private fun generateThermalBill() {
@@ -279,6 +290,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
         }
 
         currentCustomer = cust
+        billNoDisplay = ""
         openingBalance = customerOpBalMap[cust] ?: 0.0
         billItems.clear()
         todaySalesTotal = 0.0
@@ -293,6 +305,8 @@ class CustomerBillShareActivity : AppCompatActivity() {
         btnWhatsAppPdf.isEnabled = false
 
         db.collection("sales").get().addOnSuccessListener { salSnap ->
+            val billNos = LinkedHashSet<String>()
+
             for (d in salSnap.documents) {
                 val nm = safeString(d, "customerName").ifEmpty { safeString(d, "name") }
                 if (!nm.equals(cust, ignoreCase = true)) continue
@@ -309,22 +323,24 @@ class CustomerBillShareActivity : AppCompatActivity() {
                 val directPaid = cashPaid + gpayPaid
 
                 if (ymd < targetYmd) {
-                    // Previous days balance
                     openingBalance += (saleAmt - directPaid - disc)
                 } else {
-                    // Today's sales details
-                    val item = safeString(d, "itemName").ifEmpty { "Item" }
+                    val bNo = safeString(d, "billNo")
+                    if (bNo.isNotEmpty()) billNos.add(bNo)
+
+                    val rawItem = safeString(d, "itemName").ifEmpty { "Item" }
                     val qty = safeDouble(d, "qtyKgs").let { if (it > 0.0) it else safeDouble(d, "kgs") }
                     val rt = safeDouble(d, "rate")
-                    val qtyTxt = if (qty > 0.0) "${fmt(qty)} x ${fmt(rt)}" else ""
 
-                    billItems.add(BillItem(item, qtyTxt, saleAmt))
+                    billItems.add(BillItem(bNo, toTamilItem(rawItem), qty, rt, saleAmt))
                     todaySalesTotal += saleAmt
                     todayPaidCash += cashPaid
                     todayPaidGpay += gpayPaid
                     todayDiscount += disc
                 }
             }
+
+            billNoDisplay = if (billNos.isNotEmpty()) billNos.joinToString(", ") else "-"
 
             db.collection("receipts").get().addOnSuccessListener { recSnap ->
                 for (d in recSnap.documents) {
@@ -361,57 +377,47 @@ class CustomerBillShareActivity : AppCompatActivity() {
     private fun buildFormattedThermalText() {
         val sb = StringBuilder()
         val line = "--------------------------------"
-        sb.append("      THIRUVENI COCONUTS\n")
-        sb.append("         Koyambedu, Ch\n")
+        sb.append("     A. திசை ஈஸ்வரன் (A.T.E.)\n")
+        sb.append("   தக்காளி, தேங்காய், வெங்காயம்\n")
+        sb.append("     கோயம்பேடு, சென்னை-107\n")
+        sb.append("  G.Pay: 9841666651 | 9840457613\n")
         sb.append("$line\n")
-        sb.append(padLine("Date: $selectedDateStr", "")).append("\n")
-        sb.append("Name: $currentCustomer\n")
+        sb.append("எண்: $billNoDisplay   தேதி: $selectedDateStr\n")
+        sb.append("பெயர்: $currentCustomer\n")
         sb.append("$line\n")
-        sb.append(padLine("Opening Balance", fmt(openingBalance))).append("\n")
+        sb.append("பழைய பாக்கி (Op): Rs. ${fmt(openingBalance)}\n")
         sb.append("$line\n")
 
         if (billItems.isNotEmpty()) {
-            sb.append("TODAY'S BILL\n")
-            for (item in billItems) {
-                sb.append(padLine(item.itemName.take(18), fmt(item.amount))).append("\n")
-                if (item.qtyInfo.isNotEmpty()) {
-                    sb.append("  ${item.qtyInfo}\n")
-                }
+            for ((idx, item) in billItems.withIndex()) {
+                val qtyTxt = if (item.kgs > 0.0) "${fmtQty(item.kgs)} x ${fmtQty(item.rate)}" else ""
+                sb.append("${idx + 1}. ${item.itemName} $qtyTxt = Rs. ${fmt(item.amount)}\n")
             }
-            sb.append(padLine("Today Total", fmt(todaySalesTotal))).append("\n")
+            sb.append("இன்றைய மொத்தம்: Rs. ${fmt(todaySalesTotal)}\n")
             sb.append("$line\n")
         }
 
         val totalPay = todayPaidCash + todayPaidGpay + todayReceipts
-        if (todayPaidCash > 0.0) {
-            sb.append(padLine("Cash Paid", "-${fmt(todayPaidCash)}")).append("\n")
-        }
-        if (todayPaidGpay > 0.0) {
-            sb.append(padLine("GPay Paid", "-${fmt(todayPaidGpay)}")).append("\n")
-        }
-        if (todayReceipts > 0.0) {
-            sb.append(padLine("Receipt", "-${fmt(todayReceipts)}")).append("\n")
-        }
-        if (totalPay > 0.0) {
-            sb.append(padLine("Total Payment", "-${fmt(totalPay)}")).append("\n")
-        }
-        if (todayDiscount > 0.0) {
-            sb.append(padLine("Discount", "-${fmt(todayDiscount)}")).append("\n")
-        }
+        if (todayPaidCash > 0.0) sb.append("Cash Paid : -Rs. ${fmt(todayPaidCash)}\n")
+        if (todayPaidGpay > 0.0) sb.append("GPay Paid : -Rs. ${fmt(todayPaidGpay)}\n")
+        if (todayReceipts > 0.0) sb.append("Receipt   : -Rs. ${fmt(todayReceipts)}\n")
+        if (totalPay > 0.0) sb.append("மொத்த வரவு: -Rs. ${fmt(totalPay)}\n")
+        if (todayDiscount > 0.0) sb.append("Discount  : -Rs. ${fmt(todayDiscount)}\n")
 
+        if (totalPay == 0.0 && todaySalesTotal > 0.0) {
+            sb.append("CR (Credit Bill)\n")
+        }
         sb.append("$line\n")
-        sb.append(padLine("CLOSING BALANCE", fmt(closingBalance))).append("\n")
+        sb.append("மீதி (Closing): Rs. ${fmt(closingBalance)}\n")
         sb.append("$line\n")
-        sb.append("           Thank You!\n")
 
         formattedTextBill = sb.toString()
     }
 
     private fun shareTextWhatsApp() {
-        val textToSend = "```\n$formattedTextBill```"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, textToSend)
+            putExtra(Intent.EXTRA_TEXT, formattedTextBill)
             setPackage("com.whatsapp")
         }
         try {
@@ -421,38 +427,167 @@ class CustomerBillShareActivity : AppCompatActivity() {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, formattedTextBill)
             }
-            startActivity(Intent.createChooser(fallback, "Share Thermal Bill"))
+            startActivity(Intent.createChooser(fallback, "Share Bill"))
         }
     }
 
     private fun shareThermalPdfWhatsApp() {
         try {
-            // 80mm thermal receipt width ≈ 226pt
-            val lines = formattedTextBill.trimEnd().split("\n")
-            val lineHeight = 14f
-            val pageHeight = (60 + (lines.size * lineHeight)).toInt().coerceAtLeast(220)
+            // Exact receipt-style PDF (320pt width with boxed table)
+            val width = 320
+            val extraRows = billItems.size.coerceAtLeast(2)
+            val height = 340 + (extraRows * 26)
 
             val pdfDoc = PdfDocument()
-            val pageInfo = PdfDocument.PageInfo.Builder(230, pageHeight, 1).create()
+            val pageInfo = PdfDocument.PageInfo.Builder(width, height, 1).create()
             val page = pdfDoc.startPage(pageInfo)
             val canvas = page.canvas
 
-            val paint = Paint().apply {
-                typeface = Typeface.MONOSPACE
+            val centerBold = Paint().apply {
+                textSize = 14f
+                isFakeBoldText = true
+                color = Color.BLACK
+                textAlign = Paint.Align.CENTER
+            }
+            val centerSmall = Paint().apply {
+                textSize = 8.5f
+                color = Color.BLACK
+                textAlign = Paint.Align.CENTER
+            }
+            val rightSmall = Paint().apply {
+                textSize = 8f
+                color = Color.BLACK
+                textAlign = Paint.Align.RIGHT
+            }
+            val textPaint = Paint().apply {
                 textSize = 9.5f
                 color = Color.BLACK
             }
-
-            var y = 26f
-            for (l in lines) {
-                canvas.drawText(l, 12f, y, paint)
-                y += lineHeight
+            val boldPaint = Paint().apply {
+                textSize = 9.5f
+                isFakeBoldText = true
+                color = Color.BLACK
             }
+            val rightBold = Paint().apply {
+                textSize = 10f
+                isFakeBoldText = true
+                color = Color.BLACK
+                textAlign = Paint.Align.RIGHT
+            }
+            val rightText = Paint().apply {
+                textSize = 9.5f
+                color = Color.BLACK
+                textAlign = Paint.Align.RIGHT
+            }
+            val borderPaint = Paint().apply {
+                color = Color.BLACK
+                strokeWidth = 1f
+                style = Paint.Style.STROKE
+            }
+
+            // Outer Border
+            canvas.drawRect(8f, 8f, (width - 8).toFloat(), (height - 8).toFloat(), borderPaint)
+
+            // Header
+            canvas.drawText("G.Pay: 9841666651", (width - 14).toFloat(), 22f, rightSmall)
+            canvas.drawText("Cell: 9840457613", (width - 14).toFloat(), 32f, rightSmall)
+
+            canvas.drawText("A. திசை ஈஸ்வரன்", width / 2f, 52f, centerBold)
+            canvas.drawText("தக்காளி, தேங்காய், வெங்காயம் மொத்தவியாபாரம்", width / 2f, 65f, centerSmall)
+            canvas.drawText("A.T.E. பெரியார் மார்க்கெட், கோயம்பேடு, சென்னை-107.", width / 2f, 77f, centerSmall)
+
+            // Bill No & Date
+            canvas.drawText("எண்: $billNoDisplay", 16f, 98f, boldPaint)
+            canvas.drawText("தேதி: $selectedDateStr", (width - 16).toFloat(), 98f, rightBold)
+            canvas.drawText("பெயர்: $currentCustomer", 16f, 114f, boldPaint)
+
+            // Table Columns
+            val tableTop = 124f
+            val xLeft = 12f
+            val xNo = 38f
+            val xItem = 148f
+            val xKg = 198f
+            val xRate = 240f
+            val xRight = (width - 12).toFloat()
+
+            // Header row
+            val headerBottom = tableTop + 20f
+            canvas.drawLine(xLeft, tableTop, xRight, tableTop, borderPaint)
+            canvas.drawLine(xLeft, headerBottom, xRight, headerBottom, borderPaint)
+
+            canvas.drawText("எண்", 16f, tableTop + 14f, boldPaint)
+            canvas.drawText("பொருள்", 68f, tableTop + 14f, boldPaint)
+            canvas.drawText("கிலோ", 156f, tableTop + 14f, boldPaint)
+            canvas.drawText("விலை", 204f, tableTop + 14f, boldPaint)
+            canvas.drawText("ரூபாய்", 254f, tableTop + 14f, boldPaint)
+
+            // Item rows
+            var y = headerBottom + 18f
+            if (billItems.isEmpty()) {
+                canvas.drawText("-", 20f, y, textPaint)
+                canvas.drawText("தேங்காய் / வெங்காயம்", 44f, y, textPaint)
+                y += 24f
+            } else {
+                for ((idx, item) in billItems.withIndex()) {
+                    canvas.drawText("${idx + 1}", 19f, y, textPaint)
+                    canvas.drawText(item.itemName.take(14), 44f, y, boldPaint)
+                    if (item.kgs > 0.0) canvas.drawText(fmtQty(item.kgs), xKg - 4f, y, rightText)
+                    if (item.rate > 0.0) canvas.drawText(fmtQty(item.rate), xRate - 4f, y, rightText)
+                    canvas.drawText(fmt(item.amount), xRight - 4f, y, rightBold)
+                    y += 22f
+                }
+            }
+
+            // Leave a clean row for CR mark like the paper bill
+            val totalPay = todayPaidCash + todayPaidGpay + todayReceipts
+            val tableBottom = y + 12f
+            if (totalPay == 0.0 && todaySalesTotal > 0.0) {
+                canvas.drawText("CR", 60f, tableBottom - 6f, Paint().apply {
+                    textSize = 14f
+                    isFakeBoldText = true
+                    color = Color.BLACK
+                })
+            }
+
+            // Vertical lines for table
+            canvas.drawLine(xLeft, tableTop, xLeft, tableBottom, borderPaint)
+            canvas.drawLine(xNo, tableTop, xNo, tableBottom, borderPaint)
+            canvas.drawLine(xItem, tableTop, xItem, tableBottom, borderPaint)
+            canvas.drawLine(xKg, tableTop, xKg, tableBottom, borderPaint)
+            canvas.drawLine(xRate, tableTop, xRate, tableBottom, borderPaint)
+            canvas.drawLine(xRight, tableTop, xRight, tableBottom, borderPaint)
+            canvas.drawLine(xLeft, tableBottom, xRight, tableBottom, borderPaint)
+
+            // Summary section below table
+            var sy = tableBottom + 18f
+            canvas.drawText("பழைய பாக்கி (Opening):", 16f, sy, textPaint)
+            canvas.drawText("Rs. ${fmt(openingBalance)}", xRight - 4f, sy, rightText)
+            sy += 16f
+
+            canvas.drawText("இன்றைய மொத்தம் (Today):", 16f, sy, boldPaint)
+            canvas.drawText("Rs. ${fmt(todaySalesTotal)}", xRight - 4f, sy, rightBold)
+            sy += 16f
+
+            if (totalPay > 0.0) {
+                canvas.drawText("வரவு / Payment:", 16f, sy, textPaint)
+                canvas.drawText("-Rs. ${fmt(totalPay)}", xRight - 4f, sy, rightText)
+                sy += 16f
+            }
+            if (todayDiscount > 0.0) {
+                canvas.drawText("தள்ளுபடி / Discount:", 16f, sy, textPaint)
+                canvas.drawText("-Rs. ${fmt(todayDiscount)}", xRight - 4f, sy, rightText)
+                sy += 16f
+            }
+
+            canvas.drawLine(xLeft, sy - 6f, xRight, sy - 6f, borderPaint)
+            sy += 12f
+            canvas.drawText("Rs. மொத்த பாக்கி (Closing):", 16f, sy, boldPaint)
+            canvas.drawText("Rs. ${fmt(closingBalance)}", xRight - 4f, sy, rightBold)
 
             pdfDoc.finishPage(page)
 
             val safeName = currentCustomer.replace("[^a-zA-Z0-9]".toRegex(), "_")
-            val file = File(cacheDir, "ThermalBill_${safeName}_$selectedDateStr.pdf")
+            val file = File(cacheDir, "ATE_Bill_${safeName}_$selectedDateStr.pdf")
             FileOutputStream(file).use { pdfDoc.writeTo(it) }
             pdfDoc.close()
 
@@ -471,7 +606,7 @@ class CustomerBillShareActivity : AppCompatActivity() {
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(fallback, "Share Thermal Bill PDF"))
+                startActivity(Intent.createChooser(fallback, "Share Bill PDF"))
             }
         } catch (e: Exception) {
             Toast.makeText(this, "PDF Error: ${e.message}", Toast.LENGTH_LONG).show()
